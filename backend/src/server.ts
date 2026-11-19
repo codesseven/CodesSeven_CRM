@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import dotenv from 'dotenv';
+import { AutoDatabaseManager } from './services/autoDatabaseManager';
 
 // Load environment variables
 dotenv.config();
@@ -74,14 +75,34 @@ app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 app.use('/storage', express.static(path.resolve(__dirname, '../storage')));
 
 // Health Check Endpoint
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    service: 'CodesSeven CRM API',
-    version: '1.0.0',
-    environment: process.env.NODE_ENV || 'development',
-  });
+app.get('/api/health', async (req: Request, res: Response) => {
+  try {
+    const dbDiagnostics = await AutoDatabaseManager.getDatabaseDiagnostics();
+    res.json({
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      service: 'CodesSeven CRM API',
+      version: '1.0.0',
+      environment: process.env.NODE_ENV || 'development',
+      database: dbDiagnostics,
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      status: 'degraded',
+      timestamp: new Date().toISOString(),
+      service: 'CodesSeven CRM API',
+      error: err.message,
+    });
+  }
+});
+
+app.get('/api/health/db', async (req: Request, res: Response) => {
+  try {
+    const diagnostics = await AutoDatabaseManager.getDatabaseDiagnostics();
+    res.json({ success: true, ...diagnostics });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // Mount Routes
@@ -113,13 +134,19 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
 
 // Start Server
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  app.listen(PORT, async () => {
     console.log(`====================================================`);
     console.log(`🚀 CodesSeven Technologies CRM API Server Started`);
     console.log(`📍 Port: ${PORT}`);
     console.log(`🌐 Base URL: http://localhost:${PORT}`);
     console.log(`🛡️  Mode: ${process.env.NODE_ENV || 'development'}`);
     console.log(`====================================================`);
+
+    try {
+      await AutoDatabaseManager.initialize();
+    } catch (error) {
+      console.error('Fatal Auto-Database Initialization Error:', error);
+    }
   });
 }
 
