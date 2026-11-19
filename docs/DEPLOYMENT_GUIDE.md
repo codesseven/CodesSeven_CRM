@@ -11,6 +11,46 @@ The application consists of a decoupled 3-tier architecture:
 - **Database**: PostgreSQL (v14+; local development tested on PostgreSQL 18.0) with relational integrity, foreign key cascading, and sequence trackers for atomic ID generation.
 - **Brand Storage**: Dedicated brand asset repository housing original logos, letterheads, and banners.
 
+---
+
+## ⚡ 2. Turnkey 1-Click Docker Deployment (Recommended)
+
+The easiest and fastest way to host CodesSeven CRM on any cloud VPS (Ubuntu, Debian, AWS EC2, DigitalOcean, Hetzner, etc.):
+
+### Step 1: Clone or Copy Repository to your VPS
+```bash
+git clone <your-repo-url> codesseven-crm
+cd codesseven-crm
+```
+
+### Step 2: Run the Automated Deployment Script
+```bash
+# On Linux / macOS VPS:
+chmod +x scripts/deploy.sh
+./scripts/deploy.sh
+
+# Or directly with Docker Compose:
+docker compose up -d --build
+```
+
+### Step 3: Seed Real Production Data (Optional if first time)
+```bash
+docker compose run --rm backend npm run prisma:seed
+```
+
+### Step 4: Configure Free SSL with Certbot
+Point DNS A-record `crm.codesseven.com` to your VPS IP address, then run:
+```bash
+apt update && apt install -y certbot python3-certbot-nginx
+certbot --nginx -d crm.codesseven.com
+```
+
+Your CRM is immediately live at `https://crm.codesseven.com`!
+
+---
+
+## 3. Infrastructure Prerequisites
+
 ```
                       +-----------------------+
                       |   Cloudflare / DNS    |
