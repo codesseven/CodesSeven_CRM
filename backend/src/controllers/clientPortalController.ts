@@ -34,7 +34,9 @@ export class ClientPortalController {
         }),
         prisma.project.findMany({
           where: { clientId: client.id },
-          select: { id: true, projectId: true, title: true, progressPercent: true, status: true, startDate: true, targetEndDate: true, stagingUrl: true, liveUrl: true },
+          include: {
+            milestones: { orderBy: { order: 'asc' } },
+          },
         }),
         prisma.supportTicket.findMany({
           where: { clientId: client.id },

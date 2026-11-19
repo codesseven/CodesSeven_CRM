@@ -100,10 +100,19 @@ export class DocumentController {
 export class AuditController {
   static async listAuditLogs(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const { entity, action, page = '1', limit = '50' } = req.query;
+      const { entity, action, userId, search, page = '1', limit = '50' } = req.query;
       const where: any = {};
       if (entity) where.entity = String(entity);
       if (action) where.action = String(action);
+      if (userId) where.userId = String(userId);
+      if (search) {
+        where.OR = [
+          { action: { contains: String(search), mode: 'insensitive' } },
+          { entity: { contains: String(search), mode: 'insensitive' } },
+          { entityId: { contains: String(search), mode: 'insensitive' } },
+          { user: { name: { contains: String(search), mode: 'insensitive' } } },
+        ];
+      }
 
       const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
       const take = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 50));

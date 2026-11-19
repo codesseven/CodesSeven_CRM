@@ -21,14 +21,22 @@ export class AuthController {
         },
       });
 
-      if (!user || !user.isActive) {
-        res.status(401).json({ success: false, message: 'Invalid credentials or inactive account' });
+      if (!user) {
+        await logAudit(req as AuthenticatedRequest, 'LOGIN_FAILED', 'AUTH', undefined, null, { email, reason: 'User not found' });
+        res.status(401).json({ success: false, message: 'Invalid email or password' });
+        return;
+      }
+
+      if (!user.isActive) {
+        await logAudit(req as AuthenticatedRequest, 'LOGIN_BLOCKED', 'AUTH', user.id, null, { email, reason: 'Account deactivated' });
+        res.status(403).json({ success: false, message: 'Your account has been deactivated. Please contact your Administrator.' });
         return;
       }
 
       const isMatch = await AuthService.verifyPassword(password, user.passwordHash);
       if (!isMatch) {
-        res.status(401).json({ success: false, message: 'Invalid credentials' });
+        await logAudit(req as AuthenticatedRequest, 'LOGIN_FAILED', 'AUTH', user.id, null, { email, reason: 'Incorrect password' });
+        res.status(401).json({ success: false, message: 'Invalid email or password' });
         return;
       }
 

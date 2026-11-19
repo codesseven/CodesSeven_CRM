@@ -33,6 +33,7 @@ export class DashboardController {
         employees,
         industryDistribution,
         recentLeads,
+        recentTeamActivity,
       ] = await Promise.all([
         prisma.lead.count({ where: dateFilter }),
         prisma.lead.count({ where: { ...dateFilter, status: LeadStatus.NEW } }),
@@ -46,16 +47,28 @@ export class DashboardController {
         prisma.quotation.count({ where: dateFilter }),
         prisma.invoice.findMany({ select: { totalAmount: true, paidAmount: true, balanceAmount: true, status: true } }),
         prisma.user.findMany({
-          where: { role: { in: [Role.EMPLOYEE, Role.SALES_MANAGER] } },
+          where: { role: { not: Role.CLIENT } },
           select: {
             id: true,
             employeeId: true,
             name: true,
+            email: true,
+            role: true,
+            phone: true,
+            isActive: true,
+            employeeProfile: { select: { designation: true, department: true } },
             _count: {
               select: {
                 assignedLeads: true,
                 assignedClients: true,
+                createdFollowUps: true,
+                assignedTasks: true,
               },
+            },
+            auditLogs: {
+              take: 1,
+              orderBy: { createdAt: 'desc' },
+              select: { action: true, entity: true, createdAt: true },
             },
           },
         }),
@@ -66,9 +79,16 @@ export class DashboardController {
           take: 8,
         }),
         prisma.lead.findMany({
-          take: 5,
+          take: 6,
           orderBy: { createdAt: 'desc' },
           select: { id: true, leadId: true, companyName: true, contactPerson: true, phone: true, industryName: true, status: true, budget: true, createdAt: true },
+        }),
+        prisma.auditLog.findMany({
+          take: 15,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            user: { select: { id: true, name: true, employeeId: true, role: true } },
+          },
         }),
       ]);
 
@@ -101,14 +121,21 @@ export class DashboardController {
             id: emp.id,
             employeeId: emp.employeeId,
             name: emp.name,
+            role: emp.role,
+            designation: emp.employeeProfile?.designation || 'Staff',
+            department: emp.employeeProfile?.department || 'Operations',
             totalLeads: emp._count.assignedLeads,
             totalClients: emp._count.assignedClients,
+            totalFollowUps: emp._count.createdFollowUps,
+            totalTasks: emp._count.assignedTasks,
+            lastActivity: emp.auditLogs[0] || null,
           })),
           industryDistribution: industryDistribution.map((i) => ({
             industry: i.industryName || 'Other',
             count: i._count.id,
           })),
           recentLeads,
+          recentTeamActivity,
         },
       });
     } catch (error: any) {

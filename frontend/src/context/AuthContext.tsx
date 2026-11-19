@@ -5,7 +5,7 @@ import { User, Role } from '../types';
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<User>;
   logout: () => void;
   isSuperAdmin: boolean;
   isAdmin: boolean;
@@ -47,7 +47,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string): Promise<User> => {
     const res = await api.post('/auth/login', { email, password });
     const { accessToken, refreshToken, user: userData } = res.data.data;
 
@@ -55,6 +55,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('cs_refresh_token', refreshToken);
     localStorage.setItem('cs_user', JSON.stringify(userData));
     setUser(userData);
+    return userData;
   };
 
   const logout = () => {

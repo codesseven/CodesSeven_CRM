@@ -182,6 +182,44 @@ export const ClientPortalPage: React.FC = () => {
                   <div className="bg-brand-600 h-2.5 rounded-full" style={{ width: `${proj.progressPercent}%` }}></div>
                 </div>
 
+                {/* Milestones Sprint Tracking */}
+                {proj.milestones && proj.milestones.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100">
+                    <p className="text-[11px] font-black text-slate-800 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-brand-600" />
+                      <span>Sprint Milestones & Delivery Schedule ({proj.milestones.filter((m: any) => m.status === 'COMPLETED').length}/{proj.milestones.length} Completed)</span>
+                    </p>
+                    <div className="space-y-2">
+                      {proj.milestones.map((ms: any) => (
+                        <div key={ms.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2.5">
+                            {ms.status === 'COMPLETED' ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            ) : ms.status === 'IN_PROGRESS' ? (
+                              <div className="w-4 h-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin shrink-0"></div>
+                            ) : (
+                              <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+                            )}
+                            <div>
+                              <p className="font-bold text-slate-800">{ms.title}</p>
+                              {ms.dueDate && (
+                                <p className="text-[10px] text-slate-500 font-mono">Target: {new Date(ms.dueDate).toLocaleDateString()}</p>
+                              )}
+                            </div>
+                          </div>
+                          <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
+                            ms.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
+                            ms.status === 'IN_PROGRESS' ? 'bg-brand-100 text-brand-800 border border-brand-200 animate-pulse' :
+                            'bg-slate-200 text-slate-700'
+                          }`}>
+                            {ms.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {(proj.stagingUrl || proj.liveUrl) && (
                   <div className="flex items-center gap-4 pt-2 text-xs">
                     {proj.stagingUrl && (
