@@ -1,0 +1,19 @@
+{
+  "name": "codesseven-crm-master",
+  "version": "1.0.0",
+  "description": "CodesSeven Technologies Production-Ready Enterprise Business CRM",
+  "scripts": {
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "build:backend": "cd backend && npm run build",
+    "build:frontend": "cd frontend && npm run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "test": "cd backend && npm test",
+    "seed": "cd backend && npm run prisma:seed",
+    "verify:e2e": "cd backend && npx ts-node scripts/e2e-verify.ts",
+    "db:push": "cd backend && npm run prisma:push",
+    "backup": "cd backend && ts-node -e \"require('./src/services/backupService').BackupService.createBackup().then(r => console.log('Backup Success:', r));\""
+  },
+  "author": "CodesSeven Technologies",
+  "license": "PROPRIETARY"
+}

@@ -1,0 +1,895 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  SALES_MANAGER
+  EMPLOYEE
+  ACCOUNTS
+  CLIENT
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  INTERESTED
+  FOLLOW_UP
+  PROPOSAL_SENT
+  NEGOTIATION
+  WON
+  LOST
+  ON_HOLD
+}
+
+enum ClientStatus {
+  ACTIVE
+  ONBOARDING
+  PROJECT_ONGOING
+  COMPLETED
+  INACTIVE
+  ON_HOLD
+}
+
+enum FollowUpType {
+  CALL
+  WHATSAPP
+  EMAIL
+  MEETING
+  REMINDER
+  SITE_VISIT
+  DEMO
+  OTHER
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  OVERDUE
+  CANCELLED
+  RESCHEDULED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  COMPLETED
+  CANCELLED
+}
+
+enum ApprovalStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  MODIFICATION_REQUESTED
+}
+
+enum DocumentStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SENT
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  UPI
+  NEFT_RTGS
+  CHEQUE
+  CASH
+  ONLINE_GATEWAY
+  OTHER
+}
+
+enum PaymentStatus {
+  CONFIRMED
+  PENDING_VERIFICATION
+  FAILED
+}
+
+enum ProjectStatus {
+  PLANNING
+  IN_PROGRESS
+  TESTING
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum CommunicationChannel {
+  EMAIL
+  WHATSAPP
+}
+
+enum CommunicationStatus {
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+// -------------------------------------------------------------
+// Sequence Tracker for Atomic, Centralized ID Generation
+// -------------------------------------------------------------
+model SequenceTracker {
+  id           String   @id @default(uuid())
+  entityType   String   // LEAD, CLIENT, PROPOSAL, etc.
+  prefix       String   // CS-LD, CS-CL, etc.
+  year         Int?     // e.g. 2026 (null for yearless IDs like CS-EMP)
+  currentValue Int      @default(0)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([entityType, year])
+}
+
+// -------------------------------------------------------------
+// Users & Authentication
+// -------------------------------------------------------------
+model User {
+  id                String            @id @default(uuid())
+  employeeId        String?           @unique // CS-EMP-000001
+  email             String            @unique
+  passwordHash      String
+  name              String
+  role              Role              @default(EMPLOYEE)
+  phone             String?
+  avatarUrl         String?
+  isActive          Boolean           @default(true)
+  isEmailVerified   Boolean           @default(false)
+  twoFactorEnabled  Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  employeeProfile   EmployeeProfile?
+  refreshTokens     RefreshToken[]
+  assignedLeads     Lead[]            @relation("AssignedLeads")
+  createdLeads      Lead[]            @relation("CreatedLeads")
+  assignedClients   Client[]          @relation("AssignedClients")
+  clientProfile     Client?           @relation("ClientUser")
+  assignedFollowUps FollowUp[]        @relation("AssignedFollowUps")
+  createdFollowUps  FollowUp[]        @relation("CreatedFollowUps")
+  assignedTasks     Task[]            @relation("AssignedTasks")
+  createdTasks      Task[]            @relation("CreatedTasks")
+  activities        Activity[]
+  createdProposals  Proposal[]        @relation("CreatedProposals")
+  assignedProposals Proposal[]        @relation("AssignedProposals")
+  approvedProposals Proposal[]        @relation("ApprovedProposals")
+  createdQuotations Quotation[]       @relation("CreatedQuotations")
+  assignedQuotations Quotation[]      @relation("AssignedQuotations")
+  approvedQuotations Quotation[]      @relation("ApprovedQuotations")
+  createdInvoices   Invoice[]         @relation("CreatedInvoices")
+  approvalLogs      ApprovalLog[]     @relation("ReviewerLogs")
+  requestedApprovals ApprovalLog[]    @relation("RequesterLogs")
+  managedProjects   Project[]         @relation("ManagedProjects")
+  projectMembers    ProjectMember[]
+  uploadedDocs      Document[]
+  recordedPayments  Payment[]         @relation("RecordedPayments")
+  confirmedPayments Payment[]         @relation("ConfirmedPayments")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  marketResearches  MarketResearch[]
+  supportTickets    SupportTicket[]   @relation("TicketAssignee")
+  clientTickets     SupportTicket[]   @relation("ClientTicketCreator")
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model EmployeeProfile {
+  id               String    @id @default(uuid())
+  userId           String    @unique
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  designation      String
+  department       String    @default("Technology & Sales")
+  joiningDate      DateTime?
+  emergencyContact String?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+// -------------------------------------------------------------
+// Dropdown Configurations & Master Catalogs
+// -------------------------------------------------------------
+model Industry {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  code        String?
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  leads       Lead[]
+}
+
+model ServiceCatalog {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  category    String   @default("Software & Cloud")
+  description String?
+  basePrice   Float    @default(0)
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  leads       Lead[]
+}
+
+model DropdownOption {
+  id        String   @id @default(uuid())
+  category  String   // e.g. LEAD_SOURCE, PRIORITY, LEAD_STATUS, etc.
+  label     String
+  value     String
+  sortOrder Int      @default(0)
+  isSystem  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([category, value])
+  @@index([category])
+}
+
+// -------------------------------------------------------------
+// Leads & Market Research
+// -------------------------------------------------------------
+model Lead {
+  id                 String       @id @default(uuid())
+  leadId             String       @unique // CS-LD-2026-000001
+  companyName        String
+  contactPerson      String
+  phone              String
+  whatsappNumber     String?
+  email              String?
+  website            String?
+  address            String?
+  city               String?
+  state              String?
+  industryId         String?
+  industry           Industry?    @relation(fields: [industryId], references: [id])
+  industryName       String?      // Cached industry name for fast search
+  serviceId          String?
+  service            ServiceCatalog? @relation(fields: [serviceId], references: [id])
+  serviceRequirement String?
+  leadSource         String       @default("Website")
+  sourceUrl          String?
+  budget             Float?       @default(0)
+  priority           Priority     @default(MEDIUM)
+  status             LeadStatus   @default(NEW)
+  assignedToId       String?
+  assignedTo         User?        @relation("AssignedLeads", fields: [assignedToId], references: [id])
+  createdById        String
+  createdBy          User         @relation("CreatedLeads", fields: [createdById], references: [id])
+  nextFollowUpDate   DateTime?
+  notes              String?
+  isConverted        Boolean      @default(false)
+  convertedClientId  String?
+  convertedAt        DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  followUps          FollowUp[]
+  tasks              Task[]
+  activities         Activity[]
+  proposals          Proposal[]
+  quotations         Quotation[]
+  documents          Document[]
+  communicationLogs  CommunicationLog[]
+
+  @@index([status])
+  @@index([industryName])
+  @@index([city])
+  @@index([priority])
+  @@index([assignedToId])
+  @@index([createdAt])
+}
+
+model MarketResearch {
+  id                 String   @id @default(uuid())
+  researchId         String   @unique // CS-RES-000001
+  company            String
+  industry           String?
+  city               String?
+  website            String?
+  publicContact      String?
+  phone              String?
+  email              String?
+  sourceUrl          String?
+  potential          Priority @default(MEDIUM)
+  notes              String?
+  isPromotedToLead   Boolean  @default(false)
+  promotedLeadId     String?
+  createdById        String
+  createdBy          User     @relation(fields: [createdById], references: [id])
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([industry])
+  @@index([city])
+  @@index([potential])
+}
+
+// -------------------------------------------------------------
+// Clients & Contacts
+// -------------------------------------------------------------
+model Client {
+  id              String       @id @default(uuid())
+  clientId        String       @unique // CS-CL-000001
+  companyName     String
+  contactPerson   String
+  phone           String
+  whatsappNumber  String?
+  email           String
+  website         String?
+  billingAddress  String?
+  city            String?
+  state           String?
+  country         String       @default("India")
+  postalCode      String?
+  gstin           String?      // GST Identification Number
+  panNumber       String?
+  currency        String       @default("INR")
+  status          ClientStatus @default(ACTIVE)
+  notes           String?
+  originalLeadId  String?
+  assignedToId    String?
+  assignedTo      User?        @relation("AssignedClients", fields: [assignedToId], references: [id])
+  createdById     String?
+  userId          String?      @unique // Linked user for Client Portal
+  user            User?        @relation("ClientUser", fields: [userId], references: [id])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  followUps       FollowUp[]
+  tasks           Task[]
+  activities      Activity[]
+  proposals       Proposal[]
+  quotations      Quotation[]
+  invoices        Invoice[]
+  payments        Payment[]
+  projects        Project[]
+  documents       Document[]
+  supportTickets  SupportTicket[]
+  communicationLogs CommunicationLog[]
+
+  @@index([status])
+  @@index([city])
+  @@index([email])
+}
+
+// -------------------------------------------------------------
+// Follow-ups, Tasks & Activities
+// -------------------------------------------------------------
+model FollowUp {
+  id               String         @id @default(uuid())
+  followupId       String         @unique // CS-FUP-000001
+  leadId           String?
+  lead             Lead?          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  clientId         String?
+  client           Client?        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  type             FollowUpType   @default(CALL)
+  scheduledAt      DateTime
+  completedAt      DateTime?
+  status           FollowUpStatus @default(PENDING)
+  outcome          String?
+  remarks          String?
+  nextFollowUpDate DateTime?
+  assignedToId     String
+  assignedTo       User           @relation("AssignedFollowUps", fields: [assignedToId], references: [id])
+  createdById      String
+  createdBy        User           @relation("CreatedFollowUps", fields: [createdById], references: [id])
+  reminderSent     Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([scheduledAt])
+  @@index([status])
+  @@index([assignedToId])
+}
+
+model Task {
+  id           String     @id @default(uuid())
+  taskId       String     @unique // CS-TSK-000001
+  title        String
+  description  String?
+  priority     Priority   @default(MEDIUM)
+  status       TaskStatus @default(TODO)
+  dueDate      DateTime?
+  completedAt  DateTime?
+  assignedToId String
+  assignedTo   User       @relation("AssignedTasks", fields: [assignedToId], references: [id])
+  createdById  String
+  createdBy    User       @relation("CreatedTasks", fields: [createdById], references: [id])
+  leadId       String?
+  lead         Lead?      @relation(fields: [leadId], references: [id])
+  clientId     String?
+  client       Client?    @relation(fields: [clientId], references: [id])
+  projectId    String?
+  project      Project?   @relation(fields: [projectId], references: [id])
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([status])
+  @@index([assignedToId])
+  @@index([dueDate])
+}
+
+model Activity {
+  id         String   @id @default(uuid())
+  activityId String   @unique // CS-ACT-000001
+  type       String   // CALL, WHATSAPP, EMAIL, MEETING, NOTE, etc.
+  summary    String
+  details    String?
+  nextStep   String?
+  nextDate   DateTime?
+  leadId     String?
+  lead       Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  clientId   String?
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  projectId  String?
+  project    Project? @relation(fields: [projectId], references: [id])
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  createdAt  DateTime @default(now())
+
+  @@index([leadId])
+  @@index([clientId])
+  @@index([createdAt])
+}
+
+// -------------------------------------------------------------
+// Document Templates, Proposals & Quotations
+// -------------------------------------------------------------
+model DocumentTemplate {
+  id                 String   @id @default(uuid())
+  name               String   @unique
+  category           String   @default("Software")
+  type               String   // PROPOSAL, QUOTATION, INVOICE, EMAIL
+  defaultScope       String?  @db.Text
+  defaultFeatures    String?  @db.Text
+  defaultDeliverables String? @db.Text
+  defaultTerms       String?  @db.Text
+  defaultTimeline    String?
+  basePrice          Float    @default(0)
+  isSystem           Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  proposals          Proposal[]
+}
+
+model Proposal {
+  id                 String         @id @default(uuid())
+  proposalId         String         @unique // CS-PRO-2026-000001
+  version            Int            @default(1)
+  title              String
+  leadId             String?
+  lead               Lead?          @relation(fields: [leadId], references: [id])
+  clientId           String?
+  client             Client?        @relation(fields: [clientId], references: [id])
+  templateId         String?
+  template           DocumentTemplate? @relation(fields: [templateId], references: [id])
+  scopeOfWork        String?        @db.Text
+  features           String?        @db.Text
+  deliverables       String?        @db.Text
+  timeline           String?
+  termsAndConditions String?        @db.Text
+  totalAmount        Float          @default(0)
+  currency           String         @default("INR")
+  validUntil         DateTime?
+  status             DocumentStatus @default(DRAFT)
+  approvalStatus     ApprovalStatus @default(DRAFT)
+  approvedById       String?
+  approvedBy         User?          @relation("ApprovedProposals", fields: [approvedById], references: [id])
+  approvedAt         DateTime?
+  rejectionReason    String?
+  pdfPath            String?
+  pdfGeneratedAt     DateTime?
+  sentAt             DateTime?
+  sentVia            String?
+  createdById        String
+  createdBy          User           @relation("CreatedProposals", fields: [createdById], references: [id])
+  assignedToId       String?
+  assignedTo         User?          @relation("AssignedProposals", fields: [assignedToId], references: [id])
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  quotations         Quotation[]
+  approvalLogs       ApprovalLog[]
+  communicationLogs  CommunicationLog[]
+
+  @@index([status])
+  @@index([approvalStatus])
+}
+
+model Quotation {
+  id                 String         @id @default(uuid())
+  quotationId        String         @unique // CS-QUO-2026-000001
+  version            Int            @default(1)
+  title              String
+  proposalId         String?
+  proposal           Proposal?      @relation(fields: [proposalId], references: [id])
+  leadId             String?
+  lead               Lead?          @relation(fields: [leadId], references: [id])
+  clientId           String?
+  client             Client?        @relation(fields: [clientId], references: [id])
+  subtotal           Float          @default(0)
+  discountAmount     Float          @default(0)
+  discountPercent    Float          @default(0)
+  taxRate            Float          @default(18) // 18% standard GST
+  cgstAmount         Float          @default(0)
+  sgstAmount         Float          @default(0)
+  igstAmount         Float          @default(0)
+  isInterState       Boolean        @default(false)
+  totalAmount        Float          @default(0)
+  termsAndConditions String?        @db.Text
+  validUntil         DateTime?
+  status             DocumentStatus @default(DRAFT)
+  approvalStatus     ApprovalStatus @default(DRAFT)
+  approvedById       String?
+  approvedBy         User?          @relation("ApprovedQuotations", fields: [approvedById], references: [id])
+  approvedAt         DateTime?
+  rejectionReason    String?
+  pdfPath            String?
+  pdfGeneratedAt     DateTime?
+  sentAt             DateTime?
+  sentVia            String?
+  createdById        String
+  createdBy          User           @relation("CreatedQuotations", fields: [createdById], references: [id])
+  assignedToId       String?
+  assignedTo         User?          @relation("AssignedQuotations", fields: [assignedToId], references: [id])
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  items              QuotationItem[]
+  invoices           Invoice[]
+  approvalLogs       ApprovalLog[]
+  communicationLogs  CommunicationLog[]
+
+  @@index([status])
+  @@index([approvalStatus])
+}
+
+model QuotationItem {
+  id          String    @id @default(uuid())
+  quotationId String
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  itemOrder   Int       @default(0)
+  title       String
+  description String?
+  quantity    Int       @default(1)
+  unitPrice   Float     @default(0)
+  amount      Float     @default(0)
+}
+
+model ApprovalLog {
+  id             String         @id @default(uuid())
+  entityType     String         // PROPOSAL, QUOTATION, INVOICE
+  entityId       String
+  proposalId     String?
+  proposal       Proposal?      @relation(fields: [proposalId], references: [id])
+  quotationId    String?
+  quotation      Quotation?     @relation(fields: [quotationId], references: [id])
+  status         ApprovalStatus
+  comments       String?
+  requestedById  String
+  requestedBy    User           @relation("RequesterLogs", fields: [requestedById], references: [id])
+  reviewerId     String?
+  reviewer       User?          @relation("ReviewerLogs", fields: [reviewerId], references: [id])
+  createdAt      DateTime       @default(now())
+}
+
+// -------------------------------------------------------------
+// Invoices & Payments
+// -------------------------------------------------------------
+model Invoice {
+  id             String        @id @default(uuid())
+  invoiceId      String        @unique // CS-INV-2026-000001
+  clientId       String
+  client         Client        @relation(fields: [clientId], references: [id])
+  projectId      String?
+  project        Project?      @relation(fields: [projectId], references: [id])
+  quotationId    String?
+  quotation      Quotation?    @relation(fields: [quotationId], references: [id])
+  invoiceDate    DateTime      @default(now())
+  dueDate        DateTime
+  subtotal       Float         @default(0)
+  discount       Float         @default(0)
+  taxRate        Float         @default(18)
+  cgst           Float         @default(0)
+  sgst           Float         @default(0)
+  igst           Float         @default(0)
+  isInterState   Boolean       @default(false)
+  totalAmount    Float         @default(0)
+  paidAmount     Float         @default(0)
+  balanceAmount  Float         @default(0)
+  status         InvoiceStatus @default(DRAFT)
+  notes          String?
+  terms          String?
+  pdfPath        String?
+  pdfGeneratedAt DateTime?
+  createdById    String?
+  createdBy      User?         @relation("CreatedInvoices", fields: [createdById], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items          InvoiceItem[]
+  payments       Payment[]
+  communicationLogs CommunicationLog[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([dueDate])
+}
+
+model InvoiceItem {
+  id          String  @id @default(uuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  itemOrder   Int     @default(0)
+  description String
+  hsnSac      String? @default("998313") // IT Software Services SAC code
+  quantity    Int     @default(1)
+  unitPrice   Float   @default(0)
+  amount      Float   @default(0)
+}
+
+model Payment {
+  id              String        @id @default(uuid())
+  paymentId       String        @unique // CS-PAY-2026-000001
+  invoiceId       String
+  invoice         Invoice       @relation(fields: [invoiceId], references: [id])
+  clientId        String
+  client          Client        @relation(fields: [clientId], references: [id])
+  amount          Float
+  paymentDate     DateTime      @default(now())
+  method          PaymentMethod @default(BANK_TRANSFER)
+  referenceNumber String?
+  utrNumber       String?
+  receiptPath     String?
+  notes           String?
+  status          PaymentStatus @default(CONFIRMED)
+  recordedById    String
+  recordedBy      User          @relation("RecordedPayments", fields: [recordedById], references: [id])
+  confirmedById   String?
+  confirmedBy     User?         @relation("ConfirmedPayments", fields: [confirmedById], references: [id])
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([invoiceId])
+  @@index([clientId])
+  @@index([paymentDate])
+}
+
+// -------------------------------------------------------------
+// Projects, Milestones & Tasks
+// -------------------------------------------------------------
+model Project {
+  id             String        @id @default(uuid())
+  projectId      String        @unique // CS-PRJ-000001
+  title          String
+  description    String?       @db.Text
+  clientId       String
+  client         Client        @relation(fields: [clientId], references: [id])
+  leadId         String?
+  managerId      String
+  manager        User          @relation("ManagedProjects", fields: [managerId], references: [id])
+  startDate      DateTime?
+  targetEndDate  DateTime?
+  actualEndDate  DateTime?
+  progressPercent Int          @default(0)
+  status         ProjectStatus @default(PLANNING)
+  internalNotes  String?       @db.Text
+  repositoryUrl  String?
+  stagingUrl     String?
+  liveUrl        String?
+  budget         Float         @default(0)
+  spent          Float         @default(0)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  members        ProjectMember[]
+  milestones     ProjectMilestone[]
+  tasks          Task[]
+  activities     Activity[]
+  invoices       Invoice[]
+  documents      Document[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([managerId])
+}
+
+model ProjectMember {
+  id        String   @id @default(uuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  role      String   @default("Developer")
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, userId])
+}
+
+model ProjectMilestone {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  dueDate     DateTime?
+  completedAt DateTime?
+  status      String   @default("PENDING") // PENDING, IN_PROGRESS, COMPLETED
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// -------------------------------------------------------------
+// Documents & Client Portal
+// -------------------------------------------------------------
+model Document {
+  id              String   @id @default(uuid())
+  title           String
+  fileName        String
+  filePath        String
+  fileSize        Int
+  mimeType        String
+  category        String   @default("OTHER") // CONTRACT, PROPOSAL, INVOICE, SPEC, DESIGN, ASSET, OTHER
+  isClientVisible Boolean  @default(false)
+  clientId        String?
+  client          Client?  @relation(fields: [clientId], references: [id])
+  projectId       String?
+  project         Project? @relation(fields: [projectId], references: [id])
+  leadId          String?
+  lead            Lead?    @relation(fields: [leadId], references: [id])
+  uploadedById    String
+  uploadedBy      User     @relation(fields: [uploadedById], references: [id])
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([projectId])
+  @@index([isClientVisible])
+}
+
+model SupportTicket {
+  id              String   @id @default(uuid())
+  ticketId        String   @unique // CS-TCK-000001
+  clientId        String
+  client          Client   @relation(fields: [clientId], references: [id])
+  subject         String
+  description     String   @db.Text
+  priority        Priority @default(MEDIUM)
+  status          String   @default("OPEN") // OPEN, IN_PROGRESS, RESOLVED, CLOSED
+  assignedToId    String?
+  assignedTo      User?    @relation("TicketAssignee", fields: [assignedToId], references: [id])
+  createdById     String
+  createdBy       User     @relation("ClientTicketCreator", fields: [createdById], references: [id])
+  resolutionNotes String?  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// Communication Logs (WhatsApp & Email)
+// -------------------------------------------------------------
+model CommunicationLog {
+  id                String               @id @default(uuid())
+  channel           CommunicationChannel
+  recipient         String
+  subject           String?
+  templateName      String?
+  payload           String?              @db.Text
+  status            CommunicationStatus  @default(PENDING)
+  externalMessageId String?
+  errorReason       String?
+  retryCount        Int                  @default(0)
+  leadId            String?
+  lead              Lead?                @relation(fields: [leadId], references: [id])
+  clientId          String?
+  client            Client?              @relation(fields: [clientId], references: [id])
+  proposalId        String?
+  proposal          Proposal?            @relation(fields: [proposalId], references: [id])
+  quotationId       String?
+  quotation         Quotation?           @relation(fields: [quotationId], references: [id])
+  invoiceId         String?
+  invoice           Invoice?             @relation(fields: [invoiceId], references: [id])
+  sentById          String?
+  sentAt            DateTime?
+  createdAt         DateTime             @default(now())
+
+  @@index([channel])
+  @@index([status])
+  @@index([recipient])
+}
+
+// -------------------------------------------------------------
+// Notifications, Audit Trail & System Settings
+// -------------------------------------------------------------
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("SYSTEM") // APPROVAL, FOLLOWUP, OVERDUE, TASK, PAYMENT, SYSTEM
+  isRead    Boolean  @default(false)
+  linkUrl   String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  ipAddress String?
+  userAgent String?
+  action    String   // CREATE, UPDATE, DELETE, LOGIN, EXPORT, APPROVE, REJECT
+  entity    String   // LEAD, CLIENT, PROPOSAL, INVOICE, USER, etc.
+  entityId  String?
+  oldValues String?  @db.Text
+  newValues String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([entity])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String   @db.Text
+  category    String   @default("GENERAL") // BRAND, TAX, EMAIL, WHATSAPP, GENERAL
+  description String?
+  isPublic    Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+}

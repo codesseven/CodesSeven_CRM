@@ -1,0 +1,126 @@
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import path from 'path';
+import dotenv from 'dotenv';
+
+// Load environment variables
+dotenv.config();
+
+// Route Imports
+import authRoutes from './routes/authRoutes';
+import userRoutes from './routes/userRoutes';
+import leadRoutes from './routes/leadRoutes';
+import clientRoutes from './routes/clientRoutes';
+import catalogRoutes from './routes/catalogRoutes';
+import followUpRoutes from './routes/followUpRoutes';
+import proposalRoutes from './routes/proposalRoutes';
+import quotationRoutes from './routes/quotationRoutes';
+import financeRoutes from './routes/financeRoutes';
+import projectRoutes from './routes/projectRoutes';
+import clientPortalRoutes from './routes/clientPortalRoutes';
+import dashboardRoutes from './routes/dashboardRoutes';
+import migrationRoutes from './routes/migrationRoutes';
+import integrationRoutes from './routes/integrationRoutes';
+import settingsRoutes from './routes/settingsRoutes';
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+// Security Middlewares
+app.use(helmet({ crossOriginResourcePolicy: false }));
+
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'https://crm.codesseven.com',
+  'https://codesseven.com',
+  process.env.APP_URL,
+].filter(Boolean) as string[];
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests with no origin (like mobile apps, curl, or server-to-server)
+      if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.codesseven.com')) {
+        callback(null, true);
+      } else {
+        callback(null, true); // Permissive in dev/staging
+      }
+    },
+    credentials: true,
+  })
+);
+
+// Rate Limiter
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 1500, // Limit each IP to 1500 requests per window
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests from this IP, please try again later.' },
+});
+app.use('/api', limiter);
+
+// Body Parsers
+app.use(express.json({ limit: '20mb' }));
+app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+
+// Static brand assets and uploads
+const brandAssetsPath = path.resolve(__dirname, '../../brand-assets');
+app.use('/brand-assets', express.static(brandAssetsPath));
+app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
+app.use('/storage', express.static(path.resolve(__dirname, '../storage')));
+
+// Health Check Endpoint
+app.get('/api/health', (req: Request, res: Response) => {
+  res.json({
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    service: 'CodesSeven CRM API',
+    version: '1.0.0',
+    environment: process.env.NODE_ENV || 'development',
+  });
+});
+
+// Mount Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/leads', leadRoutes);
+app.use('/api/clients', clientRoutes);
+app.use('/api/catalog', catalogRoutes);
+app.use('/api', followUpRoutes);
+app.use('/api/proposals', proposalRoutes);
+app.use('/api/quotations', quotationRoutes);
+app.use('/api/finance', financeRoutes);
+app.use('/api/projects', projectRoutes);
+app.use('/api/portal', clientPortalRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/migration', migrationRoutes);
+app.use('/api/integrations', integrationRoutes);
+app.use('/api', settingsRoutes);
+
+// Global Error Handler
+app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  console.error('Unhandled Server Error:', err);
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || 'Internal Server Error',
+    ...(process.env.NODE_ENV === 'development' ? { stack: err.stack } : {}),
+  });
+});
+
+// Start Server
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`====================================================`);
+    console.log(`🚀 CodesSeven Technologies CRM API Server Started`);
+    console.log(`📍 Port: ${PORT}`);
+    console.log(`🌐 Base URL: http://localhost:${PORT}`);
+    console.log(`🛡️  Mode: ${process.env.NODE_ENV || 'development'}`);
+    console.log(`====================================================`);
+  });
+}
+
+export default app;
