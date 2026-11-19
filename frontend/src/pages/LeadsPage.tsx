@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
 import { Lead, Industry } from '../types';
+import { downloadEntityExport } from '../utils/exportUtils';
 import {
   Search,
   Filter,
@@ -154,8 +155,15 @@ export const LeadsPage: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
-    window.open('/api/leads/export', '_blank');
+  const [isExporting, setIsExporting] = useState(false);
+
+  const handleExportLeads = async (format: 'xlsx' | 'csv' = 'xlsx') => {
+    setIsExporting(true);
+    try {
+      await downloadEntityExport('/leads/export', `CodesSeven_Leads_${Date.now()}.${format}`, format);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
@@ -174,14 +182,24 @@ export const LeadsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
-            title="Download Excel spreadsheet"
+            onClick={() => handleExportLeads('xlsx')}
+            disabled={isExporting}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition disabled:opacity-50"
+            title="Download Leads Excel spreadsheet"
           >
             <Download className="w-4 h-4 text-emerald-600" />
-            <span>Export Excel</span>
+            <span>{isExporting ? 'Exporting...' : 'Export Excel'}</span>
+          </button>
+
+          <button
+            onClick={() => handleExportLeads('csv')}
+            disabled={isExporting}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition disabled:opacity-50"
+            title="Download Leads CSV file"
+          >
+            <span>CSV</span>
           </button>
 
           <button

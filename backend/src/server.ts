@@ -25,6 +25,7 @@ import dashboardRoutes from './routes/dashboardRoutes';
 import migrationRoutes from './routes/migrationRoutes';
 import integrationRoutes from './routes/integrationRoutes';
 import settingsRoutes from './routes/settingsRoutes';
+import reportRoutes from './routes/reportRoutes';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -120,6 +121,7 @@ app.use('/api/portal', clientPortalRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/migration', migrationRoutes);
 app.use('/api/integrations', integrationRoutes);
+app.use('/api/reports', reportRoutes);
 app.use('/api', settingsRoutes);
 
 // Global Error Handler

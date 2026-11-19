@@ -444,13 +444,31 @@ export class LeadController {
         { header: 'Notes', key: 'notes' },
       ];
 
+      const format = (req.query.format as string || 'xlsx').toLowerCase();
+      if (format === 'csv') {
+        const formattedData = leads.map((item: any) => {
+          const row: Record<string, any> = {};
+          columns.forEach((col) => {
+            row[col.header] = item[col.key] ?? '';
+          });
+          return row;
+        });
+        const xlsx = require('xlsx');
+        const ws = xlsx.utils.json_to_sheet(formattedData);
+        const csv = '\uFEFF' + xlsx.utils.sheet_to_csv(ws);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename=CodesSeven_Leads_${Date.now()}.csv`);
+        res.send(csv);
+        return;
+      }
+
       const excelBuffer = ExcelService.exportToExcel('CodesSeven Leads', columns, leads);
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename=CodesSeven_Leads_${Date.now()}.xlsx`);
       res.send(excelBuffer);
     } catch (error: any) {
-      res.status(500).json({ success: false, message: 'Failed to export leads to Excel' });
+      res.status(500).json({ success: false, message: 'Failed to export leads' });
     }
   }
 }

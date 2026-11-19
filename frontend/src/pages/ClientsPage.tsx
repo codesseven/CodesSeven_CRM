@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
 import { Client } from '../types';
+import { downloadEntityExport } from '../utils/exportUtils';
 import {
   Briefcase,
   Search,
@@ -108,13 +109,22 @@ export const ClientsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => window.open('/api/clients/export', '_blank')}
+            onClick={() => downloadEntityExport('/clients/export', `CodesSeven_Clients_${Date.now()}.xlsx`, 'xlsx')}
             className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+            title="Download Clients Excel file"
           >
             <Download className="w-4 h-4 text-emerald-600" />
             <span>Export Excel</span>
+          </button>
+
+          <button
+            onClick={() => downloadEntityExport('/clients/export', `CodesSeven_Clients_${Date.now()}.csv`, 'csv')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+            title="Download Clients CSV file"
+          >
+            <span>CSV</span>
           </button>
 
           <button
