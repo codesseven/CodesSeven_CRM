@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { Lead, Industry } from '../types';
 import { downloadEntityExport } from '../utils/exportUtils';
+import {
+  ViewLeadModal,
+  EditLeadModal,
+  DeleteConfirmDialog,
+  Toast,
+  DashboardLead
+} from '../components/leads/LeadModals';
 import {
   Search,
   Filter,
@@ -17,7 +25,10 @@ import {
   X,
   ExternalLink,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Eye,
+  Pencil,
+  Trash2
 } from 'lucide-react';
 
 export const LeadsPage: React.FC = () => {
@@ -37,6 +48,12 @@ export const LeadsPage: React.FC = () => {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
 
   // Modal State
+  const { hasRole } = useAuth();
+  const canDelete = hasRole('SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER');
+  const [viewLead, setViewLead] = useState<DashboardLead | null>(null);
+  const [editLead, setEditLead] = useState<DashboardLead | null>(null);
+  const [deleteLead, setDeleteLead] = useState<DashboardLead | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [convertModalLead, setConvertModalLead] = useState<Lead | null>(null);
 
@@ -333,18 +350,18 @@ export const LeadsPage: React.FC = () => {
       {/* Leads Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs table-fixed">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px] font-extrabold">
               <tr>
-                <th className="py-3 px-4">Lead ID</th>
-                <th className="py-3 px-4">Company & Contact</th>
-                <th className="py-3 px-4">Industry</th>
-                <th className="py-3 px-4">Service Required</th>
-                <th className="py-3 px-4">Budget</th>
-                <th className="py-3 px-4">Priority</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Follow-up</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-2.5 px-2.5 w-[14%] min-w-[120px]">Lead ID</th>
+                <th className="py-2.5 px-2.5 w-[19%] min-w-[145px]">Company & Contact</th>
+                <th className="py-2.5 px-2 w-[11%] min-w-[85px]">Industry</th>
+                <th className="py-2.5 px-2 w-[18%] min-w-[130px]">Service Required</th>
+                <th className="py-2.5 px-2 w-[9%] min-w-[75px]">Budget</th>
+                <th className="py-2.5 px-2 w-[8%] min-w-[65px] text-center">Priority</th>
+                <th className="py-2.5 px-2 w-[8%] min-w-[70px] text-center">Status</th>
+                <th className="py-2.5 px-2 w-[8%] min-w-[70px]">Follow-up</th>
+                <th className="py-2.5 px-2.5 w-[15%] min-w-[110px] text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -364,35 +381,45 @@ export const LeadsPage: React.FC = () => {
               ) : (
                 leads.map((lead) => (
                   <tr key={lead.id} className="hover:bg-slate-50/80 transition group">
-                    <td className="py-3.5 px-4 font-mono font-bold text-brand-700 whitespace-nowrap">
-                      {lead.leadId}
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setViewLead(lead as unknown as DashboardLead)}
+                        className="font-mono font-bold text-xs text-brand-700 hover:text-brand-900 hover:underline inline-flex items-center gap-1 cursor-pointer text-left transition group/id"
+                        title={`Click to open full profile of ${lead.leadId}`}
+                      >
+                        <span className="truncate">{lead.leadId}</span>
+                        <ExternalLink className="w-3 h-3 text-brand-500 opacity-60 group-hover/id:opacity-100 group-hover/id:translate-x-0.5 transition-all flex-shrink-0" />
+                      </button>
                     </td>
 
-                    <td className="py-3.5 px-4">
-                      <p className="font-bold text-slate-900">{lead.companyName}</p>
-                      <div className="flex items-center gap-2 mt-0.5 text-slate-500 text-[11px]">
-                        <span>{lead.contactPerson}</span>
+                    <td className="py-2.5 px-2.5">
+                      <p className="font-bold text-slate-900 text-xs truncate" title={lead.companyName}>{lead.companyName}</p>
+                      <div className="flex items-center gap-1.5 mt-0.5 text-slate-500 text-[10px] truncate">
+                        <span className="truncate">{lead.contactPerson}</span>
                         <span>•</span>
-                        <span className="font-mono">{lead.phone}</span>
+                        <span className="font-mono flex-shrink-0">{lead.phone}</span>
                       </div>
                     </td>
 
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className="px-2.5 py-1 bg-slate-100 text-slate-800 font-semibold rounded-lg text-[10px] border border-slate-200">
+                    <td className="py-2.5 px-2 whitespace-nowrap">
+                      <span className="px-2 py-0.5 bg-slate-100 text-slate-700 font-semibold rounded-lg text-[10px] border border-slate-200 truncate inline-block max-w-full" title={lead.industryName || 'Other'}>
                         {lead.industryName || 'Other'}
                       </span>
                     </td>
 
-                    <td className="py-3.5 px-4 text-slate-700 font-medium">
-                      {lead.serviceRequirement || 'Custom Development'}
+                    <td className="py-2.5 px-2">
+                      <p className="text-slate-700 font-medium text-[11px] truncate" title={lead.serviceRequirement || 'Custom Development'}>
+                        {lead.serviceRequirement || 'Custom Development'}
+                      </p>
                     </td>
 
-                    <td className="py-3.5 px-4 font-semibold text-slate-800 whitespace-nowrap">
+                    <td className="py-2.5 px-2 font-semibold text-slate-800 whitespace-nowrap text-[11px]">
                       {lead.budget ? `₹${Number(lead.budget).toLocaleString('en-IN')}` : 'Flexible'}
                     </td>
 
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    <td className="py-2.5 px-2 whitespace-nowrap text-center">
+                      <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold inline-block ${
                         lead.priority === 'HIGH' || lead.priority === 'URGENT'
                           ? 'bg-rose-100 text-rose-700'
                           : lead.priority === 'MEDIUM'
@@ -403,8 +430,8 @@ export const LeadsPage: React.FC = () => {
                       </span>
                     </td>
 
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    <td className="py-2.5 px-2 whitespace-nowrap text-center">
+                      <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold inline-block ${
                         lead.status === 'WON'
                           ? 'bg-emerald-100 text-emerald-800'
                           : lead.status === 'NEW'
@@ -417,10 +444,10 @@ export const LeadsPage: React.FC = () => {
                       </span>
                     </td>
 
-                    <td className="py-3.5 px-4 whitespace-nowrap text-slate-500 text-[11px]">
+                    <td className="py-2.5 px-2 whitespace-nowrap text-slate-500 text-[10px]">
                       {lead.nextFollowUpDate ? (
-                        <div className="flex items-center gap-1 text-slate-700 font-medium">
-                          <Clock className="w-3.5 h-3.5 text-brand-600" />
+                        <div className="flex items-center gap-1 text-slate-700 font-medium" title={new Date(lead.nextFollowUpDate).toLocaleDateString()}>
+                          <Clock className="w-3 h-3 text-brand-600 flex-shrink-0" />
                           <span>{new Date(lead.nextFollowUpDate).toLocaleDateString()}</span>
                         </div>
                       ) : (
@@ -428,10 +455,37 @@ export const LeadsPage: React.FC = () => {
                       )}
                     </td>
 
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1.5">
+                    <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setViewLead(lead as unknown as DashboardLead)}
+                          title="View lead profile"
+                          className="p-1 text-slate-400 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditLead(lead as unknown as DashboardLead)}
+                          title="Edit lead"
+                          className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteLead(lead as unknown as DashboardLead)}
+                            title="Delete lead"
+                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {!lead.isConverted ? (
                           <button
+                            type="button"
                             onClick={() => {
                               setConvertModalLead(lead);
                               setConvertForm({
@@ -440,15 +494,19 @@ export const LeadsPage: React.FC = () => {
                                 panNumber: '',
                               });
                             }}
-                            className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg text-xs font-bold flex items-center gap-1 border border-emerald-200 transition"
+                            className="p-1 px-1.5 text-emerald-600 hover:bg-emerald-50 rounded-md text-[10px] font-bold flex items-center gap-0.5 border border-emerald-200 transition"
                             title="Convert into permanent Client"
                           >
-                            <UserCheck className="w-3.5 h-3.5" />
+                            <UserCheck className="w-3 h-3" />
                             <span>Convert</span>
                           </button>
                         ) : (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                            Converted Client
+                          <span
+                            className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-200 whitespace-nowrap flex items-center gap-0.5"
+                            title="Converted Client"
+                          >
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span>Client</span>
                           </span>
                         )}
                       </div>
@@ -711,6 +769,54 @@ export const LeadsPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+      {/* View Lead Profile Modal */}
+      {viewLead && (
+        <ViewLeadModal
+          lead={viewLead}
+          onClose={() => setViewLead(null)}
+          onEdit={(target) => {
+            setViewLead(null);
+            setEditLead(target);
+          }}
+        />
+      )}
+
+      {/* Edit Lead Modal */}
+      {editLead && (
+        <EditLeadModal
+          lead={editLead}
+          onClose={() => setEditLead(null)}
+          onSuccess={(msg) => {
+            setEditLead(null);
+            setToast({ message: msg, type: 'success' });
+            fetchLeads();
+          }}
+          onError={(msg) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* Delete Lead Modal */}
+      {deleteLead && (
+        <DeleteConfirmDialog
+          lead={deleteLead}
+          onClose={() => setDeleteLead(null)}
+          onSuccess={(msg) => {
+            setDeleteLead(null);
+            setToast({ message: msg, type: 'success' });
+            fetchLeads();
+          }}
+          onError={(msg) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
       )}
     </div>
   );

@@ -11,9 +11,15 @@ router.use(['/followups', '/tasks', '/activities'], requireStaff());
 
 // Follow-ups
 router.get('/followups', FollowUpController.listFollowUps);
+router.get('/followups/analytics', FollowUpController.getAnalytics);
 router.get('/followups/reminders', FollowUpController.getReminders);
+router.get('/followups/history', FollowUpController.getHistory);
+router.get('/followups/export', FollowUpController.exportFollowUps);
+router.get('/followups/staff', FollowUpController.listStaff);
+router.get('/followups/:id', FollowUpController.getFollowUpById);
 router.post('/followups', FollowUpController.createFollowUp);
 router.put('/followups/:id', FollowUpController.updateFollowUp);
+router.delete('/followups/:id', FollowUpController.deleteFollowUp);
 
 // Tasks
 router.get('/tasks', TaskController.listTasks);

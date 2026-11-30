@@ -14,13 +14,13 @@ import { InvoicesPage } from './pages/InvoicesPage';
 import { PaymentsPage } from './pages/PaymentsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ClientPortalPage } from './pages/ClientPortalPage';
-import { CommunicationLogsPage } from './pages/CommunicationLogsPage';
 import { ReportsPage } from './pages/ReportsPage';
-import { ExcelMigrationPage } from './pages/ExcelMigrationPage';
 import { EmployeesPage } from './pages/EmployeesPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
 // Protected Route Component
 const ProtectedRoute: React.FC<{ children: React.ReactNode; roles?: string[] }> = ({ children, roles }) => {
@@ -56,6 +56,8 @@ export const App: React.FC = () => {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
 
           <Route
             element={
@@ -76,9 +78,9 @@ export const App: React.FC = () => {
             <Route path="/payments" element={<PaymentsPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/portal/*" element={<ClientPortalPage />} />
-            <Route path="/communication-logs" element={<CommunicationLogsPage />} />
             <Route path="/reports" element={<ReportsPage />} />
-            <Route path="/excel-migration" element={<ExcelMigrationPage />} />
+            <Route path="/communication-logs" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/excel-migration" element={<Navigate to="/dashboard" replace />} />
 
             {/* Management & Admin Only Routes */}
             <Route

@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Bell, Search, LogOut, User as UserIcon, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { Bell, Search, LogOut, User as UserIcon, CheckCircle2, AlertTriangle, ShieldCheck, Menu } from 'lucide-react';
 import api from '../../services/api';
 
-export const Navbar: React.FC = () => {
+interface NavbarProps {
+  onToggleMobileSidebar?: () => void;
+}
+
+export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar }) => {
   const { user, logout } = useAuth();
   const [showNotifications, setShowNotifications] = useState(false);
   const [reminders, setReminders] = useState<{ todayCount: number; overdueCount: number; todayPending: any[]; overdue: any[] }>({
@@ -24,8 +28,17 @@ export const Navbar: React.FC = () => {
   const totalAlerts = reminders.todayCount + reminders.overdueCount;
 
   return (
-    <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 flex items-center justify-between px-6 shadow-sm">
-      <div className="flex items-center gap-4">
+    <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 shadow-sm">
+      <div className="flex items-center gap-3">
+        {/* Mobile menu trigger */}
+        <button
+          onClick={onToggleMobileSidebar}
+          className="p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg lg:hidden transition"
+          aria-label="Toggle Navigation Menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
         <div className="relative w-80 hidden md:block">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input

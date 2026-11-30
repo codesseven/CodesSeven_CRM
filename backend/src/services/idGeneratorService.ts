@@ -13,7 +13,11 @@ export type EntityIdType =
   | 'TASK'
   | 'ACTIVITY'
   | 'RESEARCH'
-  | 'TICKET';
+  | 'TICKET'
+  | 'CREDIT_NOTE'
+  | 'DEBIT_NOTE'
+  | 'REMINDER'
+  | 'RECURRING_INVOICE';
 
 interface IdRule {
   prefix: string;
@@ -35,6 +39,10 @@ const ID_CONFIG: Record<EntityIdType, IdRule> = {
   ACTIVITY: { prefix: 'CS-ACT', hasYear: false, padding: 6 },
   RESEARCH: { prefix: 'CS-RES', hasYear: false, padding: 6 },
   TICKET: { prefix: 'CS-TCK', hasYear: false, padding: 6 },
+  CREDIT_NOTE: { prefix: 'CS-CN', hasYear: true, padding: 6 },
+  DEBIT_NOTE: { prefix: 'CS-DN', hasYear: true, padding: 6 },
+  REMINDER: { prefix: 'CS-REM', hasYear: true, padding: 6 },
+  RECURRING_INVOICE: { prefix: 'CS-REC', hasYear: true, padding: 6 },
 };
 
 /**

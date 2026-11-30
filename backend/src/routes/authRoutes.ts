@@ -10,4 +10,9 @@ router.post('/logout', authenticate, AuthController.logout);
 router.get('/me', authenticate, AuthController.getMe);
 router.post('/change-password', authenticate, AuthController.changePassword);
 
+// Password Reset (public — no auth required)
+router.post('/forgot-password', AuthController.forgotPassword);
+router.post('/reset-password', AuthController.resetPassword);
+
 export default router;
+

@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { Client } from '../types';
 import { downloadEntityExport } from '../utils/exportUtils';
+import {
+  ViewClientModal,
+  EditClientModal,
+  DeleteClientDialog,
+  ClientRecord
+} from '../components/clients/ClientModals';
+import { Toast } from '../components/leads/LeadModals';
 import {
   Briefcase,
   Search,
@@ -12,16 +20,27 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
-  X
+  X,
+  Eye,
+  Pencil,
+  Trash2
 } from 'lucide-react';
 
 export const ClientsPage: React.FC = () => {
+  const { hasRole } = useAuth();
+  const canDelete = hasRole('SUPER_ADMIN', 'ADMIN');
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
+
+  // Modals State
+  const [viewClient, setViewClient] = useState<ClientRecord | null>(null);
+  const [editClient, setEditClient] = useState<ClientRecord | null>(null);
+  const [deleteClient, setDeleteClient] = useState<ClientRecord | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   // Portal Account Modal
   const [portalModalClient, setPortalModalClient] = useState<Client | null>(null);
@@ -154,17 +173,17 @@ export const ClientsPage: React.FC = () => {
       {/* Clients Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs table-fixed">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px] font-extrabold">
               <tr>
-                <th className="py-3 px-4">Client ID</th>
-                <th className="py-3 px-4">Company Name</th>
-                <th className="py-3 px-4">Contact Representative</th>
-                <th className="py-3 px-4">Phone / WhatsApp</th>
-                <th className="py-3 px-4">City / State</th>
-                <th className="py-3 px-4">GSTIN</th>
-                <th className="py-3 px-4">Portal Login</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-2.5 px-2.5 w-[14%] min-w-[115px]">Client ID</th>
+                <th className="py-2.5 px-2.5 w-[20%] min-w-[145px]">Company Name</th>
+                <th className="py-2.5 px-2.5 w-[17%] min-w-[130px]">Contact Representative</th>
+                <th className="py-2.5 px-2 w-[13%] min-w-[105px]">Phone / WhatsApp</th>
+                <th className="py-2.5 px-2 w-[11%] min-w-[85px]">City / State</th>
+                <th className="py-2.5 px-2 w-[11%] min-w-[95px]">GSTIN</th>
+                <th className="py-2.5 px-2 w-[14%] min-w-[100px]">Portal Login</th>
+                <th className="py-2.5 px-2.5 w-[12%] min-w-[100px] text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -184,35 +203,43 @@ export const ClientsPage: React.FC = () => {
               ) : (
                 clients.map((client) => (
                   <tr key={client.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3.5 px-4 font-mono font-bold text-brand-700 whitespace-nowrap">
-                      {client.clientId}
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setViewClient(client as unknown as ClientRecord)}
+                        className="font-mono font-bold text-xs text-brand-700 hover:text-brand-900 hover:underline inline-flex items-center gap-1 cursor-pointer text-left transition group/id"
+                        title={`Click to open full profile of ${client.clientId}`}
+                      >
+                        <span className="truncate">{client.clientId}</span>
+                        <ExternalLink className="w-3 h-3 text-brand-500 opacity-60 group-hover/id:opacity-100 group-hover/id:translate-x-0.5 transition-all flex-shrink-0" />
+                      </button>
                     </td>
 
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      {client.companyName}
+                    <td className="py-2.5 px-2.5 font-bold text-slate-900">
+                      <p className="truncate text-xs" title={client.companyName}>{client.companyName}</p>
                     </td>
 
-                    <td className="py-3.5 px-4">
-                      <p className="font-semibold text-slate-800">{client.contactPerson}</p>
-                      <p className="text-[10px] text-slate-400">{client.email}</p>
+                    <td className="py-2.5 px-2.5">
+                      <p className="font-semibold text-slate-800 text-xs truncate" title={client.contactPerson}>{client.contactPerson}</p>
+                      <p className="text-[10px] text-slate-400 truncate" title={client.email}>{client.email}</p>
                     </td>
 
-                    <td className="py-3.5 px-4 font-mono text-slate-600">
+                    <td className="py-2.5 px-2 font-mono text-slate-600 text-xs whitespace-nowrap">
                       {client.phone}
                     </td>
 
-                    <td className="py-3.5 px-4 text-slate-600">
+                    <td className="py-2.5 px-2 text-slate-600 text-xs truncate" title={client.city ? `${client.city}, ${client.state || 'MH'}` : '—'}>
                       {client.city ? `${client.city}, ${client.state || 'MH'}` : '—'}
                     </td>
 
-                    <td className="py-3.5 px-4 font-mono text-[11px] text-slate-700">
+                    <td className="py-2.5 px-2 font-mono text-[11px] text-slate-700 whitespace-nowrap truncate" title={client.gstin || 'Unregistered'}>
                       {client.gstin || 'Unregistered'}
                     </td>
 
-                    <td className="py-3.5 px-4">
+                    <td className="py-2.5 px-2 whitespace-nowrap">
                       {client.user ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <ShieldCheck className="w-3 h-3" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <ShieldCheck className="w-3 h-3 flex-shrink-0" />
                           <span>Active</span>
                         </span>
                       ) : (
@@ -220,17 +247,50 @@ export const ClientsPage: React.FC = () => {
                       )}
                     </td>
 
-                    <td className="py-3.5 px-4 text-right">
-                      {!client.user && (
+                    <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1">
                         <button
-                          onClick={() => setPortalModalClient(client)}
-                          className="p-1.5 text-brand-600 hover:bg-brand-50 rounded-lg text-xs font-bold border border-brand-200 flex items-center gap-1 ml-auto"
-                          title="Provision Client Portal login account"
+                          type="button"
+                          onClick={() => setViewClient(client as unknown as ClientRecord)}
+                          title="View client profile"
+                          className="p-1 text-slate-400 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition"
                         >
-                          <Key className="w-3.5 h-3.5" />
-                          <span>Enable Portal</span>
+                          <Eye className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => setEditClient(client as unknown as ClientRecord)}
+                          title="Edit client account"
+                          className="p-1 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteClient(client as unknown as ClientRecord)}
+                            title="Delete client account"
+                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {!client.user ? (
+                          <button
+                            type="button"
+                            onClick={() => setPortalModalClient(client)}
+                            className="p-1 px-1.5 text-brand-600 hover:bg-brand-50 rounded-md text-[10px] font-bold border border-brand-200 flex items-center gap-0.5"
+                            title="Provision Client Portal login account"
+                          >
+                            <Key className="w-3 h-3" />
+                            <span>Portal</span>
+                          </button>
+                        ) : (
+                          <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-200">
+                            Active
+                          </span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -414,6 +474,54 @@ export const ClientsPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+      {/* View Client Profile Modal */}
+      {viewClient && (
+        <ViewClientModal
+          client={viewClient}
+          onClose={() => setViewClient(null)}
+          onEdit={(target) => {
+            setViewClient(null);
+            setEditClient(target);
+          }}
+        />
+      )}
+
+      {/* Edit Client Modal */}
+      {editClient && (
+        <EditClientModal
+          client={editClient}
+          onClose={() => setEditClient(null)}
+          onSuccess={(msg) => {
+            setEditClient(null);
+            setToast({ message: msg, type: 'success' });
+            fetchClients();
+          }}
+          onError={(msg) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* Delete Client Dialog */}
+      {deleteClient && (
+        <DeleteClientDialog
+          client={deleteClient}
+          onClose={() => setDeleteClient(null)}
+          onSuccess={(msg) => {
+            setDeleteClient(null);
+            setToast({ message: msg, type: 'success' });
+            fetchClients();
+          }}
+          onError={(msg) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
       )}
     </div>
   );

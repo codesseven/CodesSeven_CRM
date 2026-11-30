@@ -418,6 +418,45 @@ export class LeadController {
     }
   }
 
+  static async deleteLead(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+
+      const existing = await prisma.lead.findUnique({ where: { id } });
+
+      if (!existing) {
+        res.status(404).json({ success: false, message: 'Lead not found' });
+        return;
+      }
+
+      // Only SUPER_ADMIN or ADMIN can delete leads; employees cannot delete
+      if (req.user?.role === Role.EMPLOYEE) {
+        res.status(403).json({ success: false, message: 'Access denied: Employees are not permitted to delete leads' });
+        return;
+      }
+
+      // Log audit before deletion (record original values)
+      await logAudit(req, 'DELETE', 'LEAD', id, existing, null);
+
+      // Nullify non-cascade foreign keys before deleting the lead
+      await prisma.task.updateMany({ where: { leadId: id }, data: { leadId: null } });
+      await prisma.proposal.updateMany({ where: { leadId: id }, data: { leadId: null } });
+      await prisma.quotation.updateMany({ where: { leadId: id }, data: { leadId: null } });
+      await prisma.document.updateMany({ where: { leadId: id }, data: { leadId: null } });
+
+      // FollowUps and Activity rows have onDelete: Cascade in schema, handled automatically
+      await prisma.lead.delete({ where: { id } });
+
+      res.json({
+        success: true,
+        message: `Lead ${existing.leadId} has been permanently deleted`,
+      });
+    } catch (error: any) {
+      console.error('Delete lead error:', error);
+      res.status(500).json({ success: false, message: 'Failed to delete lead' });
+    }
+  }
+
   static async exportLeadsToExcel(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const scopeFilter = getRecordScopeFilter(req);

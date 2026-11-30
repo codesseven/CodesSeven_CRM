@@ -1,201 +1,723 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
-import { Task } from '../types';
-import { CheckSquare, Plus, Clock, CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { Task, Priority } from '../types';
+import {
+  CheckSquare,
+  Plus,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  FolderGit2,
+  Users,
+  Search,
+  Filter,
+  ShieldCheck,
+  Eye,
+  Edit,
+  Trash2,
+  Send,
+  Calendar,
+  AlertCircle,
+  X,
+  RotateCcw
+} from 'lucide-react';
+import {
+  CreateEditTaskModal,
+  ViewTaskModal,
+  TaskProgressModal,
+  TaskReviewModal,
+  DeleteTaskDialog,
+  StaffOption,
+  ProjectOption
+} from '../components/tasks/TaskModals';
+import {
+  TaskAnalyticsCards,
+  TaskAnalyticsData
+} from '../components/tasks/TaskAnalyticsCards';
+import { Toast } from '../components/leads/LeadModals';
 
 export const TasksPage: React.FC = () => {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    priority: 'MEDIUM',
-    dueDate: '',
-  });
+  const { user, isAdmin } = useAuth();
 
-  const fetchTasks = async () => {
+  // Tasks List & Analytics
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [analytics, setAnalytics] = useState<TaskAnalyticsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [analyticsLoading, setAnalyticsLoading] = useState(true);
+
+  // References
+  const [staffList, setStaffList] = useState<StaffOption[]>([]);
+  const [projectsList, setProjectsList] = useState<ProjectOption[]>([]);
+
+  // Navigation / Tabs Filter
+  // Tabs: ALL (Admin only), MY, TODO, IN_PROGRESS, REVIEW, COMPLETED, OVERDUE
+  const [activeTab, setActiveTab] = useState<string>(isAdmin ? 'ALL' : 'MY');
+
+  // Filter Bar
+  const [search, setSearch] = useState('');
+  const [filterProjectId, setFilterProjectId] = useState('ALL');
+  const [filterPriority, setFilterPriority] = useState('ALL');
+  const [filterEmployeeId, setFilterEmployeeId] = useState('');
+
+  // Modals State
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
+  const [progressTask, setProgressTask] = useState<Task | null>(null);
+  const [reviewTask, setReviewTask] = useState<Task | null>(null);
+  const [deletingTask, setDeletingTask] = useState<Task | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  // Fetch References (Staff & Projects)
+  useEffect(() => {
+    api
+      .get('/tasks/staff')
+      .then((res: any) => setStaffList(res.data.data || []))
+      .catch(() => {});
+
+    api
+      .get('/projects')
+      .then((res: any) => setProjectsList(res.data.data || []))
+      .catch(() => {});
+  }, []);
+
+  // Fetch Analytics
+  const fetchAnalytics = useCallback(async () => {
+    setAnalyticsLoading(true);
+    try {
+      const res = await api.get('/tasks/analytics');
+      setAnalytics(res.data.data);
+    } catch (err) {
+      console.error('Failed to load task analytics:', err);
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  }, []);
+
+  // Fetch Tasks with filters & role-scoping
+  const fetchTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get('/tasks');
-      setTasks(res.data.data);
-    } catch (err) {
-      console.error('Failed to load tasks:', err);
+      const params = new URLSearchParams();
+
+      // If activeTab is MY, filter by my user ID
+      if (activeTab === 'MY' && !filterEmployeeId) {
+        if (isAdmin && user?.id) {
+          params.append('assignedToId', user.id);
+        }
+      } else if (filterEmployeeId && isAdmin) {
+        params.append('assignedToId', filterEmployeeId);
+      }
+
+      // Tab Status or Timeframe
+      if (activeTab === 'TODO') params.append('status', 'TODO');
+      else if (activeTab === 'IN_PROGRESS') params.append('status', 'IN_PROGRESS');
+      else if (activeTab === 'REVIEW') params.append('status', 'REVIEW');
+      else if (activeTab === 'COMPLETED') params.append('status', 'COMPLETED');
+      else if (activeTab === 'OVERDUE') params.append('timeframe', 'overdue');
+
+      if (filterProjectId && filterProjectId !== 'ALL') {
+        params.append('projectId', filterProjectId);
+      }
+      if (filterPriority && filterPriority !== 'ALL') {
+        params.append('priority', filterPriority);
+      }
+      if (search) {
+        params.append('search', search);
+      }
+
+      const res = await api.get(`/tasks?${params.toString()}`);
+      setTasks(res.data.data || []);
+    } catch (err: any) {
+      console.error('Failed to retrieve tasks:', err);
+      setToast({ message: err?.response?.data?.message || 'Failed to load tasks', type: 'error' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeTab, filterEmployeeId, filterProjectId, filterPriority, search, isAdmin, user?.id]);
 
   useEffect(() => {
     fetchTasks();
-  }, []);
+  }, [fetchTasks]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.post('/tasks', formData);
-      setIsModalOpen(false);
-      setFormData({ title: '', description: '', priority: 'MEDIUM', dueDate: '' });
-      fetchTasks();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to create task');
+  useEffect(() => {
+    fetchAnalytics();
+  }, [fetchAnalytics]);
+
+  const handleRefreshAll = () => {
+    fetchTasks();
+    fetchAnalytics();
+  };
+
+  const getPriorityBadge = (priority: Priority) => {
+    switch (priority) {
+      case 'URGENT':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200">
+            URGENT
+          </span>
+        );
+      case 'HIGH':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+            HIGH
+          </span>
+        );
+      case 'MEDIUM':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+            MEDIUM
+          </span>
+        );
+      case 'LOW':
+      default:
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+            LOW
+          </span>
+        );
     }
   };
 
-  const handleToggleStatus = async (task: Task) => {
-    const newStatus = task.status === 'COMPLETED' ? 'TODO' : 'COMPLETED';
-    try {
-      await api.put(`/tasks/${task.id}`, { status: newStatus });
-      fetchTasks();
-    } catch (err) {
-      console.error(err);
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'COMPLETED':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
+            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+            <span>Completed</span>
+          </span>
+        );
+      case 'REVIEW':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800 border border-purple-200 animate-pulse flex items-center gap-1">
+            <ShieldCheck className="w-3 h-3 text-purple-600" />
+            <span>Under Review</span>
+          </span>
+        );
+      case 'IN_PROGRESS':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200 flex items-center gap-1">
+            <Clock className="w-3 h-3 text-blue-600" />
+            <span>In Progress</span>
+          </span>
+        );
+      case 'TODO':
+      default:
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
+            <span>Pending</span>
+          </span>
+        );
     }
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+    <div className="space-y-4">
+      {/* ── Page Header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs">
         <div>
           <h1 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
             <span>Tasks & Operational Deliverables</span>
-            <span className="text-xs bg-brand-50 text-brand-700 px-2 py-0.5 rounded-full font-bold border border-brand-200">
-              {tasks.length} Total
+            <span className="text-xs bg-brand-50 text-brand-700 px-2.5 py-0.5 rounded-full font-bold border border-brand-200">
+              {tasks.length} Tasks
+            </span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-extrabold border border-slate-200">
+              {isAdmin ? '🛡️ Super Admin Control' : '👤 Employee Workspace'}
             </span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">Assign, track deadlines and verify development workflows</p>
+          <p className="text-xs text-slate-500 mt-1">
+            Strict role-based assignment, progress verification, quality reviews & deadline management
+          </p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Task</span>
-        </button>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="divide-y divide-slate-100">
-          {loading ? (
-            <div className="p-8 text-center text-xs text-slate-400">Loading tasks...</div>
-          ) : tasks.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400">No active tasks created yet.</div>
-          ) : (
-            tasks.map((task) => (
-              <div key={task.id} className="p-4 flex items-center justify-between hover:bg-slate-50 transition">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => handleToggleStatus(task)}
-                    className={`w-5 h-5 rounded-md border flex items-center justify-center transition ${
-                      task.status === 'COMPLETED'
-                        ? 'bg-emerald-500 border-emerald-600 text-white'
-                        : 'border-slate-300 hover:border-brand-500'
-                    }`}
-                  >
-                    {task.status === 'COMPLETED' && <CheckCircle2 className="w-4 h-4" />}
-                  </button>
-
-                  <div>
-                    <p className={`text-xs font-bold ${task.status === 'COMPLETED' ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                      {task.title}
-                    </p>
-                    <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-500">
-                      <span className="font-mono text-brand-700">{task.taskId}</span>
-                      {task.dueDate && (
-                        <>
-                          <span>•</span>
-                          <span className="flex items-center gap-1 text-slate-600">
-                            <Clock className="w-3 h-3" />
-                            {new Date(task.dueDate).toLocaleDateString()}
-                          </span>
-                        </>
-                      )}
-                      <span>•</span>
-                      <span>Assigned to: {task.assignedTo?.name || 'Unassigned'}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  task.priority === 'HIGH' || task.priority === 'URGENT'
-                    ? 'bg-rose-100 text-rose-700'
-                    : task.priority === 'MEDIUM'
-                    ? 'bg-amber-100 text-amber-700'
-                    : 'bg-slate-100 text-slate-600'
-                }`}>
-                  {task.priority}
-                </span>
-              </div>
-            ))
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setEditingTask(null);
+                setCreateModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Task</span>
+            </button>
           )}
         </div>
       </div>
 
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-base font-extrabold text-slate-900">Create Task</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* ── Role-Based Analytics Cards ── */}
+      <TaskAnalyticsCards
+        data={analytics}
+        loading={analyticsLoading}
+        selectedEmployeeId={filterEmployeeId}
+        onFilterEmployee={(empId: string) => setFilterEmployeeId(empId)}
+      />
 
-            <form onSubmit={handleCreate} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Task Title *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder="e.g. Deliver payment gateway credentials to client"
-                  className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                />
-              </div>
+      {/* ── Navigation Tabs ── */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
+        {isAdmin && (
+          <button
+            onClick={() => setActiveTab('ALL')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+              activeTab === 'ALL'
+                ? 'bg-slate-900 text-white shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <FolderGit2 className="w-3.5 h-3.5" />
+            <span>All Tasks</span>
+          </button>
+        )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Priority</label>
-                <select
-                  value={formData.priority}
-                  onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                  className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                >
-                  <option value="LOW">Low</option>
-                  <option value="MEDIUM">Medium</option>
-                  <option value="HIGH">High</option>
-                  <option value="URGENT">Urgent</option>
-                </select>
-              </div>
+        <button
+          onClick={() => setActiveTab('MY')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'MY'
+              ? 'bg-brand-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <CheckSquare className="w-3.5 h-3.5" />
+          <span>My Tasks</span>
+        </button>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Due Date</label>
-                <input
-                  type="date"
-                  value={formData.dueDate}
-                  onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                  className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                />
-              </div>
+        <button
+          onClick={() => setActiveTab('TODO')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'TODO'
+              ? 'bg-amber-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <span>Pending</span>
+        </button>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 mt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-3.5 py-1.5 border border-slate-200 text-slate-600 text-xs font-bold rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-lg shadow-sm"
-                >
-                  Create Task
-                </button>
-              </div>
-            </form>
+        <button
+          onClick={() => setActiveTab('IN_PROGRESS')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'IN_PROGRESS'
+              ? 'bg-blue-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" />
+          <span>In Progress</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('REVIEW')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'REVIEW'
+              ? 'bg-purple-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Under Review</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('COMPLETED')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'COMPLETED'
+              ? 'bg-emerald-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          <span>Completed</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('OVERDUE')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'OVERDUE'
+              ? 'bg-rose-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <AlertTriangle className="w-3.5 h-3.5" />
+          <span>Overdue</span>
+        </button>
+      </div>
+
+      {/* ── Filter Bar ── */}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
+          {/* Search */}
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by title, ID, or description..."
+              className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+            />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
           </div>
+
+          {/* Project Filter */}
+          <select
+            value={filterProjectId}
+            onChange={(e) => setFilterProjectId(e.target.value)}
+            className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700 font-semibold focus:border-brand-500"
+          >
+            <option value="ALL">All Projects</option>
+            {projectsList.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.projectId} - {p.title}
+              </option>
+            ))}
+          </select>
+
+          {/* Priority Filter */}
+          <select
+            value={filterPriority}
+            onChange={(e) => setFilterPriority(e.target.value)}
+            className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700 font-semibold focus:border-brand-500"
+          >
+            <option value="ALL">All Priorities</option>
+            <option value="URGENT">Urgent</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+          </select>
+
+          {/* Employee Filter (Super Admin only) */}
+          {isAdmin && (
+            <select
+              value={filterEmployeeId}
+              onChange={(e) => setFilterEmployeeId(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700 font-semibold focus:border-brand-500"
+            >
+              <option value="">Filter by Employee...</option>
+              {staffList.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.employeeId || s.role})
+                </option>
+              ))}
+            </select>
+          )}
         </div>
+
+        {(search || filterProjectId !== 'ALL' || filterPriority !== 'ALL' || filterEmployeeId) && (
+          <button
+            onClick={() => {
+              setSearch('');
+              setFilterProjectId('ALL');
+              setFilterPriority('ALL');
+              setFilterEmployeeId('');
+            }}
+            className="text-xs text-rose-600 hover:text-rose-800 font-bold flex items-center gap-1"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Reset Filters</span>
+          </button>
+        )}
+      </div>
+
+      {/* ── Tasks Table View ── */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs table-fixed">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px] font-extrabold">
+              <tr>
+                <th className="py-3 px-4 w-[28%]">Assigned Task</th>
+                <th className="py-3 px-3 w-[20%]">Project & Client</th>
+                <th className="py-3 px-3 w-[18%]">Employee</th>
+                <th className="py-3 px-2 w-[10%] text-center">Priority</th>
+                <th className="py-3 px-3 w-[12%]">Deadline</th>
+                <th className="py-3 px-2 w-[12%] text-center">Status</th>
+                <th className="py-3 px-3 w-[120px] text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <Clock className="w-6 h-6 animate-spin mx-auto mb-2 text-brand-600" />
+                    <span>Loading operational deliverables...</span>
+                  </td>
+                </tr>
+              ) : tasks.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <CheckSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                    <p className="font-bold text-slate-600">No tasks found</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {activeTab === 'MY'
+                        ? 'You have zero assigned tasks matching the selected filters.'
+                        : 'No tasks recorded for this view.'}
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                tasks.map((task) => {
+                  const isOverdue =
+                    task.status !== 'COMPLETED' &&
+                    task.dueDate &&
+                    new Date(task.dueDate) < new Date(new Date().setHours(0, 0, 0, 0));
+
+                  const isAssignedToMe =
+                    task.assignedTo?.id === user?.id || task.assignedToId === user?.id;
+
+                  return (
+                    <tr key={task.id} className="hover:bg-slate-50/80 transition group">
+                      {/* Task ID & Title */}
+                      <td className="py-3 px-4">
+                        <div className="flex items-start gap-2">
+                          <button
+                            onClick={() => setViewingTaskId(task.id)}
+                            className="text-left group-hover:text-brand-700 transition"
+                          >
+                            <span className="font-mono text-[10px] text-brand-700 font-extrabold block">
+                              {task.taskId}
+                            </span>
+                            <span className="font-bold text-slate-900 line-clamp-1 text-xs">
+                              {task.title}
+                            </span>
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* Project & Client */}
+                      <td className="py-3 px-3">
+                        {task.project ? (
+                          <div className="truncate">
+                            <span className="font-semibold text-slate-800 truncate block">
+                              {task.project.title}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              {task.project.projectId}
+                            </span>
+                          </div>
+                        ) : task.client ? (
+                          <div className="truncate">
+                            <span className="text-slate-700 font-medium truncate block">
+                              {task.client.companyName}
+                            </span>
+                            <span className="text-[10px] text-slate-400">Direct Client Task</span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 text-[11px] italic">General CRM</span>
+                        )}
+                      </td>
+
+                      {/* Employee Name & Badge */}
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-1.5">
+                          <div className="w-5 h-5 rounded-full bg-slate-900 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
+                            {task.assignedTo?.name?.[0] || 'U'}
+                          </div>
+                          <div className="truncate">
+                            <span className="font-bold text-slate-800 text-[11px] truncate block">
+                              {task.assignedTo?.name || 'Unassigned'}
+                            </span>
+                            <span className="text-[9px] text-slate-400 font-mono">
+                              {task.assignedTo?.employeeId || ''}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Priority */}
+                      <td className="py-3 px-2 text-center">{getPriorityBadge(task.priority)}</td>
+
+                      {/* Deadline */}
+                      <td className="py-3 px-3">
+                        {task.dueDate ? (
+                          <div className="flex items-center gap-1 text-[11px]">
+                            <Clock
+                              className={`w-3 h-3 ${isOverdue ? 'text-rose-500' : 'text-slate-400'}`}
+                            />
+                            <span
+                              className={`font-semibold ${
+                                isOverdue ? 'text-rose-600 font-bold' : 'text-slate-700'
+                              }`}
+                            >
+                              {new Date(task.dueDate).toLocaleDateString()}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 text-[10px]">—</span>
+                        )}
+                      </td>
+
+                      {/* Status */}
+                      <td className="py-3 px-2 text-center">{getStatusBadge(task.status)}</td>
+
+                      {/* Table Actions */}
+                      <td className="py-3 px-3 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          {/* View details */}
+                          <button
+                            type="button"
+                            onClick={() => setViewingTaskId(task.id)}
+                            className="p-1.5 text-slate-500 hover:text-brand-600 hover:bg-slate-100 rounded-lg transition"
+                            title="View Details & Activity Timeline"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Admin Review (If status is REVIEW and Admin) */}
+                          {isAdmin && task.status === 'REVIEW' && (
+                            <button
+                              type="button"
+                              onClick={() => setReviewTask(task)}
+                              className="p-1.5 text-purple-600 hover:text-purple-800 hover:bg-purple-50 rounded-lg transition"
+                              title="Review Submitted Work"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Employee or Admin: Log Progress / Submit */}
+                          {(isAssignedToMe || isAdmin) && task.status !== 'COMPLETED' && (
+                            <button
+                              type="button"
+                              onClick={() => setProgressTask(task)}
+                              className="p-1.5 text-brand-600 hover:text-brand-800 hover:bg-brand-50 rounded-lg transition"
+                              title="Add Progress Remarks / Submit for Review"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Super Admin Edit */}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTask(task);
+                                setCreateModalOpen(true);
+                              }}
+                              className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                              title="Edit Task"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Super Admin Delete */}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingTask(task)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                              title="Delete Task"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* ── MODALS ── */}
+
+      {/* 1. Create / Edit Task Modal */}
+      {createModalOpen && (
+        <CreateEditTaskModal
+          task={editingTask}
+          isAdmin={isAdmin}
+          currentUserId={user?.id}
+          staffList={staffList}
+          projectsList={projectsList}
+          onClose={() => {
+            setCreateModalOpen(false);
+            setEditingTask(null);
+          }}
+          onSuccess={(msg: string) => {
+            setToast({ message: msg, type: 'success' });
+            handleRefreshAll();
+          }}
+          onError={(msg: string) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* 2. View Task Details & History Modal */}
+      {viewingTaskId && (
+        <ViewTaskModal
+          taskId={viewingTaskId}
+          isAdmin={isAdmin}
+          currentUserId={user?.id}
+          onClose={() => setViewingTaskId(null)}
+          onEdit={(t: Task) => {
+            setViewingTaskId(null);
+            setEditingTask(t);
+            setCreateModalOpen(true);
+          }}
+          onProgress={(t: Task) => {
+            setViewingTaskId(null);
+            setProgressTask(t);
+          }}
+          onReview={(t: Task) => {
+            setViewingTaskId(null);
+            setReviewTask(t);
+          }}
+          onDelete={(t: Task) => {
+            setViewingTaskId(null);
+            setDeletingTask(t);
+          }}
+        />
+      )}
+
+      {/* 3. Progress Update & Review Submission Modal */}
+      {progressTask && (
+        <TaskProgressModal
+          task={progressTask}
+          onClose={() => setProgressTask(null)}
+          onSuccess={(msg: string) => {
+            setToast({ message: msg, type: 'success' });
+            handleRefreshAll();
+          }}
+          onError={(msg: string) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* 4. Super Admin Review Modal */}
+      {reviewTask && (
+        <TaskReviewModal
+          task={reviewTask}
+          onClose={() => setReviewTask(null)}
+          onSuccess={(msg: string) => {
+            setToast({ message: msg, type: 'success' });
+            handleRefreshAll();
+          }}
+          onError={(msg: string) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* 5. Delete Task Dialog */}
+      {deletingTask && (
+        <DeleteTaskDialog
+          task={deletingTask}
+          onClose={() => setDeletingTask(null)}
+          onSuccess={(msg: string) => {
+            setToast({ message: msg, type: 'success' });
+            handleRefreshAll();
+          }}
+          onError={(msg: string) => setToast({ message: msg, type: 'error' })}
+        />
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
       )}
     </div>
   );

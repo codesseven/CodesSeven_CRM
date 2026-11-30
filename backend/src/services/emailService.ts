@@ -23,6 +23,38 @@ export interface EmailOptions {
 }
 
 export class EmailService {
+  // Returns a real SMTP transporter if credentials exist, otherwise creates
+  // a free Ethereal (https://ethereal.email) test account for demo purposes.
+  private static async getTransporterWithFallback(): Promise<{ transporter: nodemailer.Transporter; from: string }> {
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+    const fromAddress = process.env.EMAIL_FROM || 'CodesSeven CRM <info@codesseven.com>';
+
+    if (smtpUser && smtpPass) {
+      // Real SMTP configured — use it
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || 'smtp.gmail.com',
+        port: Number(process.env.SMTP_PORT) || 587,
+        secure: process.env.SMTP_SECURE === 'true',
+        auth: { user: smtpUser, pass: smtpPass },
+      });
+      return { transporter, from: fromAddress };
+    }
+
+    // No SMTP credentials — auto-create a free Ethereal demo account
+    console.log('\n📧 [DEMO] No SMTP credentials found. Creating Ethereal demo email account...');
+    const testAccount = await nodemailer.createTestAccount();
+    const transporter = nodemailer.createTransport({
+      host: 'smtp.ethereal.email',
+      port: 587,
+      secure: false,
+      auth: { user: testAccount.user, pass: testAccount.pass },
+    });
+    console.log(`📧 [DEMO] Ethereal account: ${testAccount.user}`);
+    return { transporter, from: `CodesSeven CRM <${testAccount.user}>` };
+  }
+
+  /** @deprecated Use getTransporterWithFallback instead */
   private static getTransporter() {
     return nodemailer.createTransport({
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
@@ -90,10 +122,10 @@ export class EmailService {
 
         externalId = response.data?.id || 'resend-ok';
       } else {
-        // Fallback or explicit SMTP
-        const transporter = this.getTransporter();
+        // SMTP with Ethereal fallback for demo (auto-creates free test account)
+        const { transporter, from } = await EmailService.getTransporterWithFallback();
         const mailOptions: any = {
-          from: fromAddress,
+          from,
           to: options.to,
           subject: options.subject,
           html: options.htmlContent,
@@ -112,6 +144,12 @@ export class EmailService {
 
         const info = await transporter.sendMail(mailOptions);
         externalId = info.messageId;
+
+        // If Ethereal was used, print preview URL in console
+        const previewUrl = nodemailer.getTestMessageUrl(info);
+        if (previewUrl) {
+          console.log(`\n📬 [DEMO] Email Preview URL (open in browser):\n👉  ${previewUrl}\n`);
+        }
       }
 
       // Update log to SENT
@@ -253,6 +291,37 @@ export class EmailService {
                 <p><strong>Outstanding Balance:</strong> ₹${Number(data.balanceAmount).toLocaleString('en-IN')}</p>
                 <p>If you have already processed this transaction, please share the transaction reference / UTR number for verification.</p>
                 <p style="margin-top: 20px;">Regards,<br/><strong>Accounts Team - CodesSeven Technologies</strong></p>
+              </div>
+              ${footerHtml}
+            </div>
+          `,
+        };
+
+      case 'PASSWORD_RESET':
+        return {
+          subject: `Reset Your Password — CodesSeven CRM`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
+              ${headerHtml}
+              <div style="padding: 32px 24px; color: #1e293b; line-height: 1.7;">
+                <h2 style="margin: 0 0 8px 0; font-size: 20px; color: #0f172a;">Password Reset Request</h2>
+                <p style="margin: 0 0 16px 0;">Hello <strong>${data.name || 'User'}</strong>,</p>
+                <p style="margin: 0 0 16px 0;">We received a request to reset the password for your <strong>CodesSeven CRM</strong> account associated with this email address.</p>
+                <p style="margin: 0 0 24px 0;">Click the button below to set a new password. This link is valid for <strong>${data.expiresInHours || 1} hour</strong> and can only be used once.</p>
+                <div style="text-align: center; margin: 28px 0;">
+                  <a href="${data.resetUrl}" style="display: inline-block; padding: 14px 36px; background: linear-gradient(135deg, #1575f7, #00d2ff); color: #ffffff; font-weight: 700; font-size: 15px; text-decoration: none; border-radius: 8px; letter-spacing: 0.3px;">
+                    Reset My Password
+                  </a>
+                </div>
+                <div style="background: #f8fafc; border-left: 4px solid #f59e0b; padding: 12px 16px; border-radius: 4px; margin: 20px 0;">
+                  <p style="margin: 0; font-size: 13px; color: #92400e;">
+                    <strong>⚠ Security Notice:</strong> If you did not request this password reset, please ignore this email. Your account remains secure and no changes have been made.
+                  </p>
+                </div>
+                <p style="font-size: 12px; color: #64748b; margin: 16px 0 0 0;">
+                  If the button doesn't work, copy and paste this link into your browser:<br/>
+                  <a href="${data.resetUrl}" style="color: #1575f7; word-break: break-all;">${data.resetUrl}</a>
+                </p>
               </div>
               ${footerHtml}
             </div>

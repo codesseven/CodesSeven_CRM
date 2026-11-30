@@ -187,17 +187,17 @@ export const ProposalsPage: React.FC = () => {
       {/* Proposals Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs table-fixed">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px] font-extrabold">
               <tr>
-                <th className="py-3 px-4">Ref ID</th>
-                <th className="py-3 px-4">Project Title</th>
-                <th className="py-3 px-4">Target Client / Lead</th>
-                <th className="py-3 px-4">Investment</th>
-                <th className="py-3 px-4">Approval Status</th>
-                <th className="py-3 px-4">Doc Status</th>
-                <th className="py-3 px-4">Timeline</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-2.5 px-2.5 w-[13%] min-w-[105px]">Ref ID</th>
+                <th className="py-2.5 px-2.5 w-[21%] min-w-[140px]">Project Title</th>
+                <th className="py-2.5 px-2.5 w-[18%] min-w-[125px]">Target Client / Lead</th>
+                <th className="py-2.5 px-2 w-[11%] min-w-[85px]">Investment</th>
+                <th className="py-2.5 px-2 w-[10%] min-w-[80px]">Approval Status</th>
+                <th className="py-2.5 px-2 w-[9%] min-w-[70px]">Doc Status</th>
+                <th className="py-2.5 px-2 w-[8%] min-w-[65px]">Timeline</th>
+                <th className="py-2.5 px-2.5 w-[10%] min-w-[95px] text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -212,25 +212,25 @@ export const ProposalsPage: React.FC = () => {
               ) : (
                 proposals.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3.5 px-4 font-mono font-bold text-brand-700">
+                    <td className="py-2.5 px-2.5 font-mono font-bold text-brand-700 whitespace-nowrap">
                       {p.proposalId} <span className="text-[10px] text-slate-400 font-normal">v{p.version}</span>
                     </td>
 
-                    <td className="py-3.5 px-4 font-bold text-slate-900 max-w-xs truncate">
-                      {p.title}
+                    <td className="py-2.5 px-2.5 font-bold text-slate-900 truncate" title={p.title}>
+                      <span className="truncate block">{p.title}</span>
                     </td>
 
-                    <td className="py-3.5 px-4">
-                      <p className="font-semibold text-slate-800">{p.client?.companyName || p.lead?.companyName || 'Valued Client'}</p>
-                      <p className="text-[10px] text-slate-400">{p.client?.contactPerson || p.lead?.contactPerson}</p>
+                    <td className="py-2.5 px-2.5 truncate" title={p.client?.companyName || p.lead?.companyName || 'Valued Client'}>
+                      <p className="font-semibold text-slate-800 truncate">{p.client?.companyName || p.lead?.companyName || 'Valued Client'}</p>
+                      <p className="text-[10px] text-slate-400 truncate">{p.client?.contactPerson || p.lead?.contactPerson}</p>
                     </td>
 
-                    <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                    <td className="py-2.5 px-2 font-bold text-slate-900 whitespace-nowrap">
                       ₹{Number(p.totalAmount).toLocaleString('en-IN')}
                     </td>
 
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    <td className="py-2.5 px-2 whitespace-nowrap">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                         p.approvalStatus === 'APPROVED'
                           ? 'bg-emerald-100 text-emerald-800'
                           : p.approvalStatus === 'SUBMITTED'
@@ -243,17 +243,17 @@ export const ProposalsPage: React.FC = () => {
                       </span>
                     </td>
 
-                    <td className="py-3.5 px-4 whitespace-nowrap">
+                    <td className="py-2.5 px-2 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
                         {p.status}
                       </span>
                     </td>
 
-                    <td className="py-3.5 px-4 text-slate-600 text-[11px] whitespace-nowrap">
+                    <td className="py-2.5 px-2 text-slate-600 text-[11px] whitespace-nowrap">
                       {p.timeline || '14 - 21 Days'}
                     </td>
 
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         {/* Download / Generate PDF */}
                         <button

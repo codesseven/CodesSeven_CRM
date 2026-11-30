@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Lock, Mail, ArrowRight, ShieldCheck, AlertCircle, Sparkles, Building, Briefcase, UserCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Lock, Mail, ArrowRight, ShieldCheck, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const { login } = useAuth();
@@ -30,12 +32,6 @@ export const LoginPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const setDemoCredentials = (demoEmail: string) => {
-    setEmail(demoEmail);
-    setPassword('Password@123');
-    setError('');
   };
 
   return (
@@ -112,20 +108,32 @@ export const LoginPage: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-300">
                   Secure Password
                 </label>
-                <span className="text-[10px] text-slate-500 font-mono">Password@123</span>
               </div>
               <div className="relative rounded-xl shadow-inner">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                   <Lock className="h-4 w-4" />
                 </div>
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="block w-full pl-10 pr-3.5 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-cyan focus:border-transparent transition"
+                  className="block w-full pl-10 pr-10 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-cyan focus:border-transparent transition"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-cyan-400 focus:outline-none transition cursor-pointer"
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4 text-accent-cyan" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
               </div>
             </div>
 
@@ -134,7 +142,12 @@ export const LoginPage: React.FC = () => {
                 <input type="checkbox" defaultChecked className="rounded bg-slate-950 border-slate-700 text-brand-500 focus:ring-0 mr-1.5" />
                 <span>Remember this workstation</span>
               </label>
-              <span className="text-slate-500 text-[10px]">Zero Trust RBAC</span>
+              <Link
+                to="/forgot-password"
+                className="text-accent-cyan hover:text-cyan-300 font-semibold transition text-[10px]"
+              >
+                Forgot Password?
+              </Link>
             </div>
 
             <button
@@ -146,64 +159,6 @@ export const LoginPage: React.FC = () => {
               {!isLoading && <ArrowRight className="w-4 h-4" />}
             </button>
           </form>
-
-          {/* Quick Demo Role Selector */}
-          <div className="mt-6 pt-5 border-t border-slate-800">
-            <p className="text-[10px] font-black text-slate-400 text-center uppercase tracking-wider mb-2.5 flex items-center justify-center gap-1.5">
-              <Sparkles className="w-3 h-3 text-accent-cyan" />
-              <span>Instant One-Click Role Selector</span>
-            </p>
-            <div className="grid grid-cols-2 gap-2 text-[10px]">
-              <button
-                type="button"
-                onClick={() => setDemoCredentials('admin@codesseven.com')}
-                className="p-2 text-left bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-brand-500 rounded-xl text-slate-300 transition group"
-              >
-                <span className="font-extrabold text-brand-400 block group-hover:text-brand-300">👑 Super Admin</span>
-                <span className="text-slate-400 text-[9px] block">Ganesh Gadhe</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoCredentials('operations@codesseven.com')}
-                className="p-2 text-left bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-accent-cyan rounded-xl text-slate-300 transition group"
-              >
-                <span className="font-extrabold text-accent-cyan block group-hover:text-cyan-300">⚡ Operations Admin</span>
-                <span className="text-slate-400 text-[9px] block">Rahul Deshmukh</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoCredentials('sales@codesseven.com')}
-                className="p-2 text-left bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500 rounded-xl text-slate-300 transition group"
-              >
-                <span className="font-extrabold text-emerald-400 block group-hover:text-emerald-300">📈 Sales Manager</span>
-                <span className="text-slate-400 text-[9px] block">Pooja Sharma</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoCredentials('employee@codesseven.com')}
-                className="p-2 text-left bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500 rounded-xl text-slate-300 transition group"
-              >
-                <span className="font-extrabold text-amber-400 block group-hover:text-amber-300">💼 Sales Executive</span>
-                <span className="text-slate-400 text-[9px] block">Amit Patil</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoCredentials('accounts@codesseven.com')}
-                className="p-2 text-left bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-purple-500 rounded-xl text-slate-300 transition group"
-              >
-                <span className="font-extrabold text-purple-400 block group-hover:text-purple-300">💰 Accounts & Finance</span>
-                <span className="text-slate-400 text-[9px] block">Snehal Kulkarni</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoCredentials('client.sayaji@codesseven.com')}
-                className="p-2 text-left bg-slate-950/70 hover:bg-slate-800/90 border border-slate-800 hover:border-cyan-400 rounded-xl text-slate-300 transition group"
-              >
-                <span className="font-extrabold text-cyan-400 block group-hover:text-cyan-300">🏨 Client Portal</span>
-                <span className="text-slate-400 text-[9px] block">Sayaji Hotels Ltd.</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

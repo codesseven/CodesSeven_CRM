@@ -236,6 +236,54 @@ export class ClientController {
     }
   }
 
+  static async deleteClient(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { id } = req.params;
+
+      const existing = await prisma.client.findUnique({ where: { id } });
+
+      if (!existing) {
+        res.status(404).json({ success: false, message: 'Client not found' });
+        return;
+      }
+
+      if (req.user?.role === Role.EMPLOYEE) {
+        res.status(403).json({ success: false, message: 'Access denied: Employees are not permitted to delete client accounts' });
+        return;
+      }
+
+      await logAudit(req, 'DELETE', 'CLIENT', id, existing, null);
+
+      // Clean up relations
+      await prisma.invoiceItem.deleteMany({ where: { invoice: { clientId: id } } });
+      await prisma.payment.deleteMany({ where: { clientId: id } });
+      await prisma.invoice.deleteMany({ where: { clientId: id } });
+      await prisma.projectMilestone.deleteMany({ where: { project: { clientId: id } } });
+      await prisma.project.deleteMany({ where: { clientId: id } });
+      await prisma.supportTicket.deleteMany({ where: { clientId: id } });
+      await prisma.task.updateMany({ where: { clientId: id }, data: { clientId: null } });
+      await prisma.proposal.updateMany({ where: { clientId: id }, data: { clientId: null } });
+      await prisma.quotation.updateMany({ where: { clientId: id }, data: { clientId: null } });
+      await prisma.document.updateMany({ where: { clientId: id }, data: { clientId: null } });
+      await prisma.communicationLog.deleteMany({ where: { clientId: id } });
+
+      if (existing.userId) {
+        await prisma.client.update({ where: { id }, data: { userId: null } });
+        await prisma.user.delete({ where: { id: existing.userId } }).catch(() => {});
+      }
+
+      await prisma.client.delete({ where: { id } });
+
+      res.json({
+        success: true,
+        message: `Client ${existing.clientId} (${existing.companyName}) has been permanently deleted`,
+      });
+    } catch (error: any) {
+      console.error('Delete client error:', error);
+      res.status(500).json({ success: false, message: 'Failed to delete client' });
+    }
+  }
+
   static async exportClientsToExcel(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const clients = await prisma.client.findMany({ orderBy: { createdAt: 'desc' } });

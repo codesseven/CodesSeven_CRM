@@ -90,6 +90,11 @@ enum DocumentStatus {
   EXPIRED
 }
 
+enum AdjustmentType {
+  CREDIT_NOTE
+  DEBIT_NOTE
+}
+
 enum InvoiceStatus {
   DRAFT
   ISSUED
@@ -197,8 +202,14 @@ model User {
   notifications     Notification[]
   auditLogs         AuditLog[]
   marketResearches  MarketResearch[]
-  supportTickets    SupportTicket[]   @relation("TicketAssignee")
-  clientTickets     SupportTicket[]   @relation("ClientTicketCreator")
+  supportTickets       SupportTicket[]      @relation("TicketAssignee")
+  clientTickets        SupportTicket[]      @relation("ClientTicketCreator")
+  passwordResetTokens  PasswordResetToken[]
+  taskActivities       TaskActivity[]
+  quotationRevisions   QuotationRevision[]  @relation("QuotationRevisionAuthor")
+  createdAdjustments   InvoiceAdjustment[]  @relation("CreatedAdjustments")
+  createdReminders     PaymentReminder[]    @relation("CreatedReminders")
+  createdRecurringInvoices RecurringInvoice[] @relation("CreatedRecurringInvoices")
 
   @@index([role])
   @@index([isActive])
@@ -391,6 +402,8 @@ model Client {
   documents       Document[]
   supportTickets  SupportTicket[]
   communicationLogs CommunicationLog[]
+  invoiceAdjustments InvoiceAdjustment[]
+  recurringInvoices  RecurringInvoice[]
 
   @@index([status])
   @@index([city])
@@ -428,30 +441,53 @@ model FollowUp {
 }
 
 model Task {
-  id           String     @id @default(uuid())
-  taskId       String     @unique // CS-TSK-000001
-  title        String
-  description  String?
-  priority     Priority   @default(MEDIUM)
-  status       TaskStatus @default(TODO)
-  dueDate      DateTime?
-  completedAt  DateTime?
-  assignedToId String
-  assignedTo   User       @relation("AssignedTasks", fields: [assignedToId], references: [id])
-  createdById  String
-  createdBy    User       @relation("CreatedTasks", fields: [createdById], references: [id])
-  leadId       String?
-  lead         Lead?      @relation(fields: [leadId], references: [id])
-  clientId     String?
-  client       Client?    @relation(fields: [clientId], references: [id])
-  projectId    String?
-  project      Project?   @relation(fields: [projectId], references: [id])
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id                   String        @id @default(uuid())
+  taskId               String        @unique // CS-TSK-000001
+  title                String
+  description          String?
+  priority             Priority      @default(MEDIUM)
+  status               TaskStatus    @default(TODO)
+  startDate            DateTime?
+  dueDate              DateTime?
+  completedAt          DateTime?
+  submittedForReviewAt DateTime?
+  completionRemarks    String?       @db.Text
+  reviewFeedback       String?       @db.Text
+  attachments          Json?
+  assignedToId         String
+  assignedTo           User          @relation("AssignedTasks", fields: [assignedToId], references: [id])
+  createdById          String
+  createdBy            User          @relation("CreatedTasks", fields: [createdById], references: [id])
+  leadId               String?
+  lead                 Lead?         @relation(fields: [leadId], references: [id])
+  clientId             String?
+  client               Client?       @relation(fields: [clientId], references: [id])
+  projectId            String?
+  project              Project?      @relation(fields: [projectId], references: [id])
+  activities           TaskActivity[]
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
 
   @@index([status])
   @@index([assignedToId])
   @@index([dueDate])
+}
+
+model TaskActivity {
+  id          String      @id @default(uuid())
+  taskId      String
+  task        Task        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User        @relation(fields: [userId], references: [id])
+  type        String      // STATUS_CHANGE, PROGRESS_UPDATE, REVIEW_SUBMITTED, REVIEW_APPROVED, REVIEW_REJECTED, REASSIGNMENT, COMMENT
+  remarks     String?     @db.Text
+  attachment  String?
+  oldStatus   TaskStatus?
+  newStatus   TaskStatus?
+  createdAt   DateTime    @default(now())
+
+  @@index([taskId])
+  @@index([userId])
 }
 
 model Activity {
@@ -553,17 +589,22 @@ model Quotation {
   lead               Lead?          @relation(fields: [leadId], references: [id])
   clientId           String?
   client             Client?        @relation(fields: [clientId], references: [id])
+  quotationDate      DateTime       @default(now())
   subtotal           Float          @default(0)
   discountAmount     Float          @default(0)
   discountPercent    Float          @default(0)
-  taxRate            Float          @default(18) // 18% standard GST
+  additionalCharges  Float          @default(0)
+  additionalChargesRemarks String?
+  taxRate            Float          @default(18) // Default GST rate
   cgstAmount         Float          @default(0)
   sgstAmount         Float          @default(0)
   igstAmount         Float          @default(0)
   isInterState       Boolean        @default(false)
   totalAmount        Float          @default(0)
+  notes              String?        @db.Text
   termsAndConditions String?        @db.Text
   validUntil         DateTime?
+  templateName       String         @default("PREMIUM_BUSINESS")
   status             DocumentStatus @default(DRAFT)
   approvalStatus     ApprovalStatus @default(DRAFT)
   approvedById       String?
@@ -574,6 +615,8 @@ model Quotation {
   pdfGeneratedAt     DateTime?
   sentAt             DateTime?
   sentVia            String?
+  viewedAt           DateTime?
+  convertedInvoiceId String?
   createdById        String
   createdBy          User           @relation("CreatedQuotations", fields: [createdById], references: [id])
   assignedToId       String?
@@ -585,21 +628,54 @@ model Quotation {
   invoices           Invoice[]
   approvalLogs       ApprovalLog[]
   communicationLogs  CommunicationLog[]
+  revisions          QuotationRevision[]
 
   @@index([status])
   @@index([approvalStatus])
 }
 
 model QuotationItem {
-  id          String    @id @default(uuid())
-  quotationId String
-  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
-  itemOrder   Int       @default(0)
-  title       String
-  description String?
-  quantity    Int       @default(1)
-  unitPrice   Float     @default(0)
-  amount      Float     @default(0)
+  id                String    @id @default(uuid())
+  quotationId       String
+  quotation         Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  itemOrder         Int       @default(0)
+  title             String
+  description       String?
+  quantity          Int       @default(1)
+  unitPrice         Float     @default(0)
+  discount          Float     @default(0)
+  taxRate           Float     @default(18)
+  additionalCharges Float     @default(0)
+  amount            Float     @default(0)
+}
+
+model QuotationRevision {
+  id                 String    @id @default(uuid())
+  quotationId        String
+  quotation          Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  version            Int
+  title              String
+  subtotal           Float
+  discountAmount     Float
+  taxRate            Float
+  cgstAmount         Float
+  sgstAmount         Float
+  igstAmount         Float
+  additionalCharges  Float     @default(0)
+  totalAmount        Float
+  isInterState       Boolean
+  itemsData          Json      // full JSON snapshot of items
+  termsAndConditions String?   @db.Text
+  notes              String?   @db.Text
+  templateName       String?
+  validUntil         DateTime?
+  modifiedById       String
+  modifiedBy         User      @relation("QuotationRevisionAuthor", fields: [modifiedById], references: [id])
+  revisionRemarks    String?
+  createdAt          DateTime  @default(now())
+
+  @@index([quotationId])
+  @@index([modifiedById])
 }
 
 model ApprovalLog {
@@ -644,10 +720,13 @@ model Invoice {
   paidAmount     Float         @default(0)
   balanceAmount  Float         @default(0)
   status         InvoiceStatus @default(DRAFT)
+  templateName   String        @default("PREMIUM_BUSINESS")
   notes          String?
   terms          String?
   pdfPath        String?
   pdfGeneratedAt DateTime?
+  recurringInvoiceId String?
+  recurringInvoice   RecurringInvoice? @relation(fields: [recurringInvoiceId], references: [id])
   createdById    String?
   createdBy      User?         @relation("CreatedInvoices", fields: [createdById], references: [id])
   createdAt      DateTime      @default(now())
@@ -655,6 +734,8 @@ model Invoice {
 
   items          InvoiceItem[]
   payments       Payment[]
+  adjustments    InvoiceAdjustment[]
+  reminders      PaymentReminder[]
   communicationLogs CommunicationLog[]
 
   @@index([status])
@@ -701,6 +782,98 @@ model Payment {
   @@index([paymentDate])
 }
 
+model InvoiceAdjustment {
+  id          String         @id @default(uuid())
+  noteNumber  String         @unique // CS-CN-2026-000001 or CS-DN-2026-000001
+  noteType    AdjustmentType @default(CREDIT_NOTE)
+  invoiceId   String
+  invoice     Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  clientId    String
+  client      Client         @relation(fields: [clientId], references: [id])
+  amount      Float          @default(0) // Taxable adjustment
+  taxRate     Float          @default(18)
+  cgst        Float          @default(0)
+  sgst        Float          @default(0)
+  igst        Float          @default(0)
+  totalAmount Float          @default(0)
+  reason      String         // e.g. Post-sale discount, Service cancellation, Rate correction
+  notes       String?        @db.Text
+  pdfPath     String?
+  createdById String
+  createdBy   User           @relation("CreatedAdjustments", fields: [createdById], references: [id])
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([invoiceId])
+  @@index([clientId])
+  @@index([noteType])
+}
+
+model PaymentReminder {
+  id           String    @id @default(uuid())
+  reminderId   String    @unique // CS-REM-2026-000001
+  invoiceId    String
+  invoice      Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  channel      String    @default("EMAIL") // EMAIL, WHATSAPP
+  recipient    String
+  reminderType String    @default("BEFORE_DUE") // BEFORE_DUE, ON_DUE, OVERDUE, MANUAL
+  status       String    @default("SENT") // PENDING, SENT, FAILED
+  message      String?   @db.Text
+  sentAt       DateTime  @default(now())
+  createdById  String?
+  createdBy    User?     @relation("CreatedReminders", fields: [createdById], references: [id])
+
+  @@index([invoiceId])
+}
+
+model RecurringInvoice {
+  id             String    @id @default(uuid())
+  profileId      String    @unique // CS-REC-2026-000001
+  title          String
+  clientId       String
+  client         Client    @relation(fields: [clientId], references: [id])
+  frequency      String    @default("MONTHLY") // WEEKLY, MONTHLY, QUARTERLY, YEARLY
+  startDate      DateTime
+  nextRunDate    DateTime
+  endDate        DateTime?
+  subtotal       Float     @default(0)
+  taxRate        Float     @default(18)
+  isInterState   Boolean   @default(false)
+  totalAmount    Float     @default(0)
+  itemsData      Json
+  status         String    @default("ACTIVE") // ACTIVE, PAUSED, COMPLETED
+  notes          String?
+  terms          String?
+  invoices       Invoice[]
+  createdById    String
+  createdBy      User      @relation("CreatedRecurringInvoices", fields: [createdById], references: [id])
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model BankTransaction {
+  id                String    @id @default(uuid())
+  transactionId     String    @unique // TXN-YYYYMMDD-XXXXXX
+  transactionDate   DateTime
+  amount            Float
+  type              String    @default("CREDIT") // CREDIT / DEBIT
+  utrNumber         String?   @unique
+  bankAccount       String?
+  description       String?
+  matchStatus       String    @default("UNMATCHED") // UNMATCHED, MATCHED, FLAGGED
+  matchedPaymentId  String?
+  matchedInvoiceId  String?
+  matchedAt         DateTime?
+  matchedById       String?
+  createdAt         DateTime  @default(now())
+
+  @@index([utrNumber])
+  @@index([matchStatus])
+}
+
 // -------------------------------------------------------------
 // Projects, Milestones & Tasks
 // -------------------------------------------------------------
@@ -718,6 +891,7 @@ model Project {
   targetEndDate  DateTime?
   actualEndDate  DateTime?
   progressPercent Int          @default(0)
+  priority       Priority      @default(MEDIUM)
   status         ProjectStatus @default(PLANNING)
   internalNotes  String?       @db.Text
   repositoryUrl  String?
@@ -892,4 +1066,17 @@ model SystemSetting {
   description String?
   isPublic    Boolean  @default(false)
   updatedAt   DateTime @updatedAt
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([token])
+  @@index([userId])
 }
