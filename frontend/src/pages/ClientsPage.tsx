@@ -10,9 +10,9 @@ import {
   ClientRecord
 } from '../components/clients/ClientModals';
 import { Toast } from '../components/leads/LeadModals';
+import { ClientSearchBar, ClientSuggestion } from '../components/clients/ClientSearchBar';
+import { CreateClientModal } from '../components/clients/CreateClientModal';
 import {
-  Briefcase,
-  Search,
   Plus,
   Download,
   Key,
@@ -20,21 +20,25 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
-  X,
   Eye,
+  EyeOff,
   Pencil,
-  Trash2
+  Trash2,
+  RefreshCw,
+  AlertCircle
 } from 'lucide-react';
 
 export const ClientsPage: React.FC = () => {
   const { hasRole } = useAuth();
   const canDelete = hasRole('SUPER_ADMIN', 'ADMIN');
+  const canManagePortal = hasRole('SUPER_ADMIN');
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
 
   // Modals State
   const [viewClient, setViewClient] = useState<ClientRecord | null>(null);
@@ -44,27 +48,29 @@ export const ClientsPage: React.FC = () => {
 
   // Portal Account Modal
   const [portalModalClient, setPortalModalClient] = useState<Client | null>(null);
-  const [portalPassword, setPortalPassword] = useState('CodesSeven@2026');
+  const [portalModalMode, setPortalModalMode] = useState<'create' | 'manage'>('create');
+  const [portalEmail, setPortalEmail] = useState('');
+  const [portalPassword, setPortalPassword] = useState('');
+  const [showPortalPassword, setShowPortalPassword] = useState(false);
+  const [portalSubmitting, setPortalSubmitting] = useState(false);
+  const [portalError, setPortalError] = useState<string | null>(null);
 
   // Create Client Modal
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    companyName: '',
-    contactPerson: '',
-    phone: '',
-    whatsappNumber: '',
-    email: '',
-    website: '',
-    billingAddress: '',
-    city: 'Pune',
-    state: 'Maharashtra',
-    gstin: '',
-  });
 
-  const fetchClients = async () => {
+  const fetchClients = async (searchOverride?: string, pageOverride?: number) => {
     setLoading(true);
     try {
-      const res = await api.get(`/clients?page=${page}&limit=15&search=${search}`);
+      const activeQuery = searchOverride !== undefined ? searchOverride : appliedSearch;
+      const activePage = pageOverride !== undefined ? pageOverride : page;
+      const params = new URLSearchParams();
+      params.append('page', String(activePage));
+      params.append('limit', '15');
+      if (activeQuery.trim()) {
+        params.append('search', activeQuery.trim());
+      }
+
+      const res = await api.get(`/clients?${params.toString()}`);
       setClients(res.data.data);
       setTotalCount(res.data.pagination.total);
       setTotalPages(res.data.pagination.totalPages);
@@ -76,39 +82,195 @@ export const ClientsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchClients();
-  }, [page]);
+    fetchClients(appliedSearch, page);
+  }, [page, appliedSearch]);
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitSearch = (query: string) => {
+    setAppliedSearch(query.trim());
     setPage(1);
-    fetchClients();
+    if (page === 1 && appliedSearch === query.trim()) {
+      fetchClients(query.trim(), 1);
+    }
   };
 
-  const handleCreateClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.post('/clients', createForm);
-      setIsCreateModalOpen(false);
-      fetchClients();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to create client');
+  const handleSelectSuggestion = (client: ClientSuggestion) => {
+    setSearch(client.clientId);
+    setAppliedSearch(client.clientId);
+    setPage(1);
+    if (page === 1 && appliedSearch === client.clientId) {
+      fetchClients(client.clientId, 1);
     }
+  };
+
+  const handleClearSearch = () => {
+    setSearch('');
+    setAppliedSearch('');
+    setPage(1);
+    if (page === 1 && appliedSearch === '') {
+      fetchClients('', 1);
+    }
+  };
+
+  const openPortalCreateModal = (client: Client) => {
+    setPortalModalClient(client);
+    setPortalModalMode('create');
+    setPortalEmail((client.email || '').trim().toLowerCase());
+    setPortalPassword('');
+    setShowPortalPassword(false);
+    setPortalError(null);
+  };
+
+  const openPortalManageModal = (client: Client) => {
+    setPortalModalClient(client);
+    setPortalModalMode('manage');
+    setPortalEmail((client.user?.email || client.email || '').trim().toLowerCase());
+    setPortalPassword('');
+    setShowPortalPassword(false);
+    setPortalError(null);
+  };
+
+  const closePortalModal = () => {
+    setPortalModalClient(null);
+    setPortalPassword('');
+    setShowPortalPassword(false);
+    setPortalError(null);
+  };
+
+  const generateStrongPassword = () => {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const symbols = '@#$!%*';
+    const all = upper + lower + digits + symbols;
+    const array = new Uint32Array(12);
+    window.crypto.getRandomValues(array);
+    const chars = [
+      upper[array[0] % upper.length],
+      lower[array[1] % lower.length],
+      digits[array[2] % digits.length],
+      symbols[array[3] % symbols.length],
+      ...Array.from(array.slice(4), (v) => all[v % all.length]),
+    ];
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = array[i % array.length] % (i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    setPortalPassword(chars.join(''));
+    setShowPortalPassword(true);
+    setPortalError(null);
+  };
+
+  const extractApiError = (err: any, fallback: string): string => {
+    const serverMessage = err?.response?.data?.message || err?.response?.data?.error;
+    if (typeof serverMessage === 'string' && serverMessage.trim()) {
+      return serverMessage;
+    }
+    const status = err?.response?.status;
+    if (status === 404) {
+      return 'Portal endpoint not found (404). Please verify the backend server is running the latest build.';
+    }
+    if (status === 401) {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (status === 403) {
+      return 'Forbidden: Only Super Admin users can perform Client Portal actions.';
+    }
+    if (status) {
+      return `Request failed (${status})${err?.response?.statusText ? `: ${err.response.statusText}` : ''}`;
+    }
+    return err?.message || fallback;
   };
 
   const handleProvisionPortal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!portalModalClient) return;
+    if (!portalModalClient || portalSubmitting) return;
 
+    const normalizedEmail = portalEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setPortalError('Please enter a valid login email address.');
+      return;
+    }
+
+    if (portalPassword.trim().length < 8) {
+      setPortalError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    setPortalSubmitting(true);
+    setPortalError(null);
     try {
       await api.post(`/clients/${portalModalClient.id}/create-portal-account`, {
+        email: normalizedEmail,
         password: portalPassword,
       });
-      alert(`Client Portal credentials provisioned for ${portalModalClient.email}! Password: ${portalPassword}`);
-      setPortalModalClient(null);
+      setToast({
+        message: `Client Portal credentials provisioned for ${normalizedEmail}`,
+        type: 'success',
+      });
+      closePortalModal();
       fetchClients();
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to provision portal account');
+      setPortalError(extractApiError(err, 'Failed to provision portal account'));
+    } finally {
+      setPortalSubmitting(false);
+    }
+  };
+
+  const handleResetPortalPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!portalModalClient || portalSubmitting) return;
+
+    if (portalPassword.trim().length < 8) {
+      setPortalError('New password must be at least 8 characters long.');
+      return;
+    }
+
+    setPortalSubmitting(true);
+    setPortalError(null);
+    try {
+      const res = await api.post(`/clients/${portalModalClient.id}/reset-portal-password`, {
+        password: portalPassword,
+      });
+      if (!res.data?.success) {
+        setPortalError(res.data?.message || 'Password reset did not complete');
+        return;
+      }
+      setToast({
+        message: `Client Portal password updated for ${res.data?.data?.email || portalEmail}`,
+        type: 'success',
+      });
+      closePortalModal();
+      fetchClients();
+    } catch (err: any) {
+      setPortalError(extractApiError(err, 'Failed to reset portal password'));
+    } finally {
+      setPortalSubmitting(false);
+    }
+  };
+
+  const handleTogglePortalStatus = async () => {
+    if (!portalModalClient?.user || portalSubmitting) return;
+    const nextState = !portalModalClient.user.isActive;
+    setPortalSubmitting(true);
+    setPortalError(null);
+    try {
+      const res = await api.patch(`/clients/${portalModalClient.id}/portal-status`, {
+        isActive: nextState,
+      });
+      const updatedUser = res.data?.data;
+      setPortalModalClient({
+        ...portalModalClient,
+        user: updatedUser || { ...portalModalClient.user, isActive: nextState },
+      });
+      setToast({
+        message: `Portal login ${nextState ? 'activated' : 'deactivated'} for ${portalEmail}`,
+        type: 'success',
+      });
+      fetchClients();
+    } catch (err: any) {
+      setPortalError(extractApiError(err, 'Failed to update portal status'));
+    } finally {
+      setPortalSubmitting(false);
     }
   };
 
@@ -130,7 +292,7 @@ export const ClientsPage: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => downloadEntityExport('/clients/export', `CodesSeven_Clients_${Date.now()}.xlsx`, 'xlsx')}
+            onClick={() => downloadEntityExport(appliedSearch ? `/clients/export?search=${encodeURIComponent(appliedSearch)}` : '/clients/export', `CodesSeven_Clients_${Date.now()}.xlsx`, 'xlsx')}
             className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
             title="Download Clients Excel file"
           >
@@ -139,7 +301,7 @@ export const ClientsPage: React.FC = () => {
           </button>
 
           <button
-            onClick={() => downloadEntityExport('/clients/export', `CodesSeven_Clients_${Date.now()}.csv`, 'csv')}
+            onClick={() => downloadEntityExport(appliedSearch ? `/clients/export?search=${encodeURIComponent(appliedSearch)}` : '/clients/export', `CodesSeven_Clients_${Date.now()}.csv`, 'csv')}
             className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
             title="Download Clients CSV file"
           >
@@ -157,17 +319,15 @@ export const ClientsPage: React.FC = () => {
       </div>
 
       {/* Search Toolbar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <form onSubmit={handleSearch} className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by company, client ID, contact person, phone, email, GSTIN..."
-            className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-          />
-        </form>
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm relative z-30">
+        <ClientSearchBar
+          value={search}
+          onChange={setSearch}
+          onSubmitSearch={handleSubmitSearch}
+          onSelectClient={handleSelectSuggestion}
+          onOpenClient={(client) => setViewClient(client as unknown as ClientRecord)}
+          onClear={handleClearSearch}
+        />
       </div>
 
       {/* Clients Table */}
@@ -276,18 +436,44 @@ export const ClientsPage: React.FC = () => {
                           </button>
                         )}
                         {!client.user ? (
+                          canManagePortal ? (
+                            <button
+                              type="button"
+                              onClick={() => openPortalCreateModal(client)}
+                              className="p-1 px-1.5 text-brand-600 hover:bg-brand-50 rounded-md text-[10px] font-bold border border-brand-200 flex items-center gap-0.5"
+                              title="Provision Client Portal login account"
+                            >
+                              <Key className="w-3 h-3" />
+                              <span>Portal</span>
+                            </button>
+                          ) : (
+                            <span className="text-[9px] font-semibold text-slate-400 px-1.5 py-0.5">
+                              No Portal
+                            </span>
+                          )
+                        ) : canManagePortal ? (
                           <button
                             type="button"
-                            onClick={() => setPortalModalClient(client)}
-                            className="p-1 px-1.5 text-brand-600 hover:bg-brand-50 rounded-md text-[10px] font-bold border border-brand-200 flex items-center gap-0.5"
-                            title="Provision Client Portal login account"
+                            onClick={() => openPortalManageModal(client)}
+                            title="Manage Client Portal credentials & access"
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border transition flex items-center gap-1 ${
+                              client.user.isActive && client.status !== 'INACTIVE'
+                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                                : 'text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-100'
+                            }`}
                           >
-                            <Key className="w-3 h-3" />
-                            <span>Portal</span>
+                            <Key className="w-2.5 h-2.5" />
+                            <span>{client.user.isActive && client.status !== 'INACTIVE' ? 'Portal Active' : 'Portal Disabled'}</span>
                           </button>
                         ) : (
-                          <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-200">
-                            Active
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${
+                              client.user.isActive && client.status !== 'INACTIVE'
+                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                : 'text-rose-700 bg-rose-50 border-rose-200'
+                            }`}
+                          >
+                            {client.user.isActive && client.status !== 'INACTIVE' ? 'Active' : 'Disabled'}
                           </span>
                         )}
                       </div>
@@ -324,50 +510,155 @@ export const ClientsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Provision Portal Account Modal */}
+      {/* Provision / Manage Portal Account Modal */}
       {portalModalClient && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200">
-            <h3 className="text-base font-extrabold text-slate-900 mb-1">Provision Client Portal Account</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Create secure client login credentials for <strong>{portalModalClient.companyName}</strong>.
-            </p>
-
-            <form onSubmit={handleProvisionPortal} className="space-y-3">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <div className="flex items-start justify-between gap-3 mb-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Login Email</label>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {portalModalMode === 'create'
+                    ? 'Provision Client Portal Account'
+                    : 'Manage Client Portal Access'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {portalModalMode === 'create'
+                    ? 'Create secure login credentials for '
+                    : 'Control portal access or reset password for '}
+                  <strong>{portalModalClient.companyName}</strong> ({portalModalClient.clientId}).
+                </p>
+              </div>
+              {portalModalMode === 'manage' && portalModalClient.user && (
+                <span
+                  className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    portalModalClient.user.isActive && portalModalClient.status !== 'INACTIVE'
+                      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                      : 'text-rose-700 bg-rose-50 border-rose-200'
+                  }`}
+                >
+                  {portalModalClient.user.isActive && portalModalClient.status !== 'INACTIVE'
+                    ? 'Active'
+                    : 'Disabled'}
+                </span>
+              )}
+            </div>
+
+            {portalError && (
+              <div className="mb-3 p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{portalError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={
+                portalModalMode === 'create' ? handleProvisionPortal : handleResetPortalPassword
+              }
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Login Email
+                </label>
                 <input
                   type="email"
-                  disabled
-                  value={portalModalClient.email}
-                  className="w-full p-2 text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-600"
+                  required
+                  disabled={portalModalMode === 'manage'}
+                  value={portalEmail}
+                  onChange={(e) => setPortalEmail(e.target.value)}
+                  placeholder="client@company.com"
+                  className={`w-full p-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 ${
+                    portalModalMode === 'manage'
+                      ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
                 />
+                {portalModalMode === 'create' && (
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Automatically normalized to lowercase for consistent sign-in.
+                  </p>
+                )}
               </div>
 
+              {portalModalMode === 'manage' && portalModalClient.user && (
+                <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">Portal Login Access</div>
+                    <div className="text-[10px] text-slate-500">
+                      {portalModalClient.user.isActive
+                        ? 'Client can sign in to the portal.'
+                        : 'Portal login is currently suspended.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={portalSubmitting}
+                    onClick={handleTogglePortalStatus}
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border transition ${
+                      portalModalClient.user.isActive
+                        ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {portalModalClient.user.isActive ? 'Deactivate Login' : 'Activate Login'}
+                  </button>
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Initial Password</label>
-                <input
-                  type="text"
-                  required
-                  value={portalPassword}
-                  onChange={(e) => setPortalPassword(e.target.value)}
-                  className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {portalModalMode === 'create' ? 'Initial Password' : 'Reset Portal Password'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={generateStrongPassword}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-brand-600 hover:text-brand-700"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Generate Strong Password</span>
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPortalPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={portalPassword}
+                    onChange={(e) => setPortalPassword(e.target.value)}
+                    placeholder="Enter at least 8 characters"
+                    className="w-full p-2 pr-9 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPortalPassword((prev) => !prev)}
+                    aria-label={showPortalPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPortalPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 mt-4">
                 <button
                   type="button"
-                  onClick={() => setPortalModalClient(null)}
-                  className="px-3 py-1.5 border border-slate-200 text-slate-600 text-xs font-bold rounded-lg"
+                  onClick={closePortalModal}
+                  disabled={portalSubmitting}
+                  className="px-3 py-1.5 border border-slate-200 text-slate-600 text-xs font-bold rounded-lg hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-lg shadow-sm"
+                  disabled={portalSubmitting}
+                  className="px-4 py-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold rounded-lg shadow-sm"
                 >
-                  Create Account
+                  {portalSubmitting
+                    ? 'Saving...'
+                    : portalModalMode === 'create'
+                    ? 'Create Account'
+                    : 'Update Password'}
                 </button>
               </div>
             </form>
@@ -376,105 +667,14 @@ export const ClientsPage: React.FC = () => {
       )}
 
       {/* Create Client Modal */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-base font-extrabold text-slate-900">Add New Client Account</h3>
-              <button onClick={() => setIsCreateModalOpen(false)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateClient} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Company Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={createForm.companyName}
-                    onChange={(e) => setCreateForm({ ...createForm, companyName: e.target.value })}
-                    placeholder="e.g. Akshay Palace Banquets"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Person *</label>
-                  <input
-                    type="text"
-                    required
-                    value={createForm.contactPerson}
-                    onChange={(e) => setCreateForm({ ...createForm, contactPerson: e.target.value })}
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number *</label>
-                  <input
-                    type="text"
-                    required
-                    value={createForm.phone}
-                    onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })}
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={createForm.email}
-                    onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">GSTIN</label>
-                  <input
-                    type="text"
-                    value={createForm.gstin}
-                    onChange={(e) => setCreateForm({ ...createForm, gstin: e.target.value })}
-                    placeholder="27AAAAA0000A1Z5"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Billing Address</label>
-                <input
-                  type="text"
-                  value={createForm.billingAddress}
-                  onChange={(e) => setCreateForm({ ...createForm, billingAddress: e.target.value })}
-                  placeholder="Street, City, State"
-                  className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 mt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
-                  className="px-3 py-1.5 border border-slate-200 text-slate-600 text-xs font-bold rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-lg shadow-sm"
-                >
-                  Save Client
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CreateClientModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        onSuccess={(msg) => {
+          setToast({ message: msg, type: 'success' });
+          fetchClients();
+        }}
+      />
       {/* View Client Profile Modal */}
       {viewClient && (
         <ViewClientModal

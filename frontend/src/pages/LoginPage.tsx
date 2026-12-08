@@ -8,9 +8,11 @@ export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<{ tempToken: string } | null>(null);
+  const [otpCode, setOtpCode] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, verifyTwoFactor } = useAuth();
   const navigate = useNavigate();
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -19,13 +21,29 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const loggedInUser = await login(email, password);
-      
+      if (twoFactorChallenge) {
+        const loggedInUser = await verifyTwoFactor(twoFactorChallenge.tempToken, otpCode);
+        if (loggedInUser.role === 'CLIENT') {
+          navigate('/portal');
+        } else {
+          navigate('/');
+        }
+        return;
+      }
+
+      const result = await login(email, password);
+      if (result.requiresTwoFactor && result.tempToken) {
+        setTwoFactorChallenge({ tempToken: result.tempToken });
+        setOtpCode('');
+        return;
+      }
+
+      const loggedInUser = result.user!;
       // Intelligent Role-Based Redirection: Single Login Gateway for all roles
       if (loggedInUser.role === 'CLIENT') {
         navigate('/portal');
       } else {
-        navigate('/dashboard');
+        navigate('/');
       }
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Invalid credentials or connection error');
@@ -84,6 +102,42 @@ export const LoginPage: React.FC = () => {
           )}
 
           <form className="space-y-4" onSubmit={handleLogin}>
+            {twoFactorChallenge ? (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-brand-500/10 border border-brand-500/30 text-cyan-200 text-xs">
+                  <p className="font-bold">Two-Factor Authentication Required</p>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Enter the 6-digit code from your authenticator app or a one-time recovery code.
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    placeholder="123456 or ABCD-1234"
+                    className="block w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-xl text-white text-sm font-mono tracking-widest text-center placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-cyan focus:border-transparent transition"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTwoFactorChallenge(null);
+                    setOtpCode('');
+                    setError('');
+                  }}
+                  className="text-[11px] text-slate-400 hover:text-white transition"
+                >
+                  ← Back to Email & Password
+                </button>
+              </div>
+            ) : (
+              <>
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Corporate or Client Email
@@ -149,6 +203,8 @@ export const LoginPage: React.FC = () => {
                 Forgot Password?
               </Link>
             </div>
+              </>
+            )}
 
             <button
               type="submit"

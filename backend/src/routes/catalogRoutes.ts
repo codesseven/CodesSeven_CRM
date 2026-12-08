@@ -1,30 +1,50 @@
 import { Router } from 'express';
 import { CatalogController } from '../controllers/catalogController';
 import { authenticate } from '../middleware/authMiddleware';
-import { requireRoles } from '../middleware/rbacMiddleware';
-import { Role } from '@prisma/client';
+import { requireAnyPermission, requirePermission, requireStaff } from '../middleware/rbacMiddleware';
 
 const router = Router();
 
 router.use(authenticate);
+router.use(requireStaff());
 
-// Industries
-router.get('/industries', CatalogController.listIndustries);
-router.post('/industries', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.createIndustry);
-router.put('/industries/:id', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.updateIndustry);
-router.delete('/industries/:id', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.deleteIndustry);
+// Read-only catalog lookups needed across Catalog / Leads / Clients / Proposals / Quotations / Reports
+const canReadCatalogLookups = requireAnyPermission([
+  { moduleKey: 'CATALOG', action: 'view' },
+  { moduleKey: 'LEADS', action: 'view' },
+  { moduleKey: 'CLIENTS', action: 'view' },
+  { moduleKey: 'PROPOSALS', action: 'view' },
+  { moduleKey: 'QUOTATIONS', action: 'view' },
+  { moduleKey: 'REPORTS', action: 'view' },
+]);
 
-// Services
-router.get('/services', CatalogController.listServices);
-router.post('/services', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.createService);
-router.put('/services/:id', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.updateService);
+router.get('/industries', canReadCatalogLookups, CatalogController.listIndustries);
+router.get('/services', canReadCatalogLookups, CatalogController.listServices);
+router.get('/dropdowns', canReadCatalogLookups, CatalogController.listDropdowns);
+router.get(
+  '/templates',
+  requireAnyPermission([
+    { moduleKey: 'CATALOG', action: 'view' },
+    { moduleKey: 'PROPOSALS', action: 'view' },
+    { moduleKey: 'QUOTATIONS', action: 'view' },
+  ]),
+  CatalogController.listTemplates
+);
 
-// Dropdowns
-router.get('/dropdowns', CatalogController.listDropdowns);
-router.post('/dropdowns', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.createDropdownOption);
+// Industries Master Mutations
+router.post('/industries', requirePermission('CATALOG', 'create'), CatalogController.createIndustry);
+router.put('/industries/:id', requirePermission('CATALOG', 'edit'), CatalogController.updateIndustry);
+router.patch('/industries/:id/status', requirePermission('CATALOG', 'manage'), CatalogController.toggleIndustryStatus);
+router.delete('/industries/:id', requirePermission('CATALOG', 'delete'), CatalogController.deleteIndustry);
 
-// Templates
-router.get('/templates', CatalogController.listTemplates);
-router.put('/templates/:id', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), CatalogController.updateTemplate);
+// Service Catalog Mutations
+router.post('/services', requirePermission('CATALOG', 'create'), CatalogController.createService);
+router.put('/services/:id', requirePermission('CATALOG', 'edit'), CatalogController.updateService);
+router.patch('/services/:id/status', requirePermission('CATALOG', 'manage'), CatalogController.toggleServiceStatus);
+router.delete('/services/:id', requirePermission('CATALOG', 'delete'), CatalogController.deleteService);
+
+// Dropdowns & Templates Mutations
+router.post('/dropdowns', requirePermission('CATALOG', 'create'), CatalogController.createDropdownOption);
+router.put('/templates/:id', requirePermission('CATALOG', 'edit'), CatalogController.updateTemplate);
 
 export default router;

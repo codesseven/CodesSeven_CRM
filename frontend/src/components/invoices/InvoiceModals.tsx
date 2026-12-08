@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { downloadAuthenticatedPdf } from '../../utils/exportUtils';
 import {
   Invoice,
   Client,
@@ -493,17 +494,24 @@ export const ViewInvoiceModal: React.FC<ViewInvoiceModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {inv.pdfPath && (
-              <a
-                href={api.defaults.baseURL ? `${api.defaults.baseURL}/finance/invoices/download/${inv.pdfPath.split(/[\\/]/).pop()}` : '#'}
-                target="_blank"
-                rel="noreferrer"
-                className="px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 rounded-lg text-xs font-bold flex items-center gap-1"
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                <span>Download PDF</span>
-              </a>
-            )}
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await downloadAuthenticatedPdf(
+                    `/finance/invoices/${inv.id}/generate-pdf`,
+                    `${inv.invoiceId}.pdf`,
+                    'post'
+                  );
+                } catch (err: any) {
+                  alert(err?.message || 'Failed to download PDF');
+                }
+              }}
+              className="px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 rounded-lg text-xs font-bold flex items-center gap-1"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>Download PDF</span>
+            </button>
             <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1">
               <X className="w-5 h-5" />
             </button>
@@ -785,15 +793,25 @@ export const ViewInvoiceModal: React.FC<ViewInvoiceModalProps> = ({
                         </td>
                         <td className="py-2.5 px-2 text-center">
                           {adj.pdfPath ? (
-                            <a
-                              href={api.defaults.baseURL ? `${api.defaults.baseURL}/finance/adjustments/download/${adj.pdfPath.split(/[\\/]/).pop()}` : '#'}
-                              target="_blank"
-                              rel="noreferrer"
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const file = adj.pdfPath!.split(/[\\/]/).pop()!;
+                                try {
+                                  await downloadAuthenticatedPdf(
+                                    `/finance/adjustments/download/${file}`,
+                                    file,
+                                    'get'
+                                  );
+                                } catch (err: any) {
+                                  alert(err?.message || 'Failed to download adjustment PDF');
+                                }
+                              }}
                               className="p-1 text-brand-600 hover:text-brand-800"
                               title="Download PDF"
                             >
                               <FileDown className="w-4 h-4 inline" />
-                            </a>
+                            </button>
                           ) : (
                             '—'
                           )}

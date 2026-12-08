@@ -27,6 +27,8 @@ import migrationRoutes from './routes/migrationRoutes';
 import integrationRoutes from './routes/integrationRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import reportRoutes from './routes/reportRoutes';
+import rbacRoutes from './routes/rbacRoutes';
+import { SettingsController } from './controllers/settingsController';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -74,7 +76,17 @@ app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 const brandAssetsPath = path.resolve(__dirname, '../../brand-assets');
 app.use('/brand-assets', express.static(brandAssetsPath));
 app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
-app.use('/storage', express.static(path.resolve(__dirname, '../storage')));
+app.use(
+  '/storage',
+  (req: Request, res: Response, next: NextFunction) => {
+    if (/^\/Invoice-/i.test(req.path)) {
+      res.status(401).json({ success: false, message: 'Authentication required. No token provided.' });
+      return;
+    }
+    next();
+  },
+  express.static(path.resolve(__dirname, '../storage'))
+);
 
 // Health Check Endpoint
 app.get('/api/health', async (req: Request, res: Response) => {
@@ -107,6 +119,13 @@ app.get('/api/health/db', async (req: Request, res: Response) => {
   }
 });
 
+// Public branding metadata & company logo (accessible before login and on <img> tags)
+app.get('/api/settings/public-branding', SettingsController.getPublicBranding);
+app.get('/api/settings/brand-assets/logo', (req: Request, res: Response) => {
+  (req.params as Record<string, string>).assetType = 'logo';
+  return SettingsController.getBrandAsset(req, res);
+});
+
 // Mount Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
@@ -124,6 +143,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/migration', migrationRoutes);
 app.use('/api/integrations', integrationRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/rbac', rbacRoutes);
 app.use('/api', settingsRoutes);
 
 // Global Error Handler

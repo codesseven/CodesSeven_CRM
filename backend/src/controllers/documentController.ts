@@ -97,55 +97,7 @@ export class DocumentController {
   }
 }
 
-export class AuditController {
-  static async listAuditLogs(req: AuthenticatedRequest, res: Response): Promise<void> {
-    try {
-      const { entity, action, userId, search, page = '1', limit = '50' } = req.query;
-      const where: any = {};
-      if (entity) where.entity = String(entity);
-      if (action) where.action = String(action);
-      if (userId) where.userId = String(userId);
-      if (search) {
-        where.OR = [
-          { action: { contains: String(search), mode: 'insensitive' } },
-          { entity: { contains: String(search), mode: 'insensitive' } },
-          { entityId: { contains: String(search), mode: 'insensitive' } },
-          { user: { name: { contains: String(search), mode: 'insensitive' } } },
-        ];
-      }
-
-      const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
-      const take = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 50));
-      const skip = (pageNum - 1) * take;
-
-      const [logs, total] = await Promise.all([
-        prisma.auditLog.findMany({
-          where,
-          include: {
-            user: { select: { id: true, name: true, employeeId: true, role: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-          skip,
-          take,
-        }),
-        prisma.auditLog.count({ where }),
-      ]);
-
-      res.json({
-        success: true,
-        data: logs,
-        pagination: {
-          total,
-          page: pageNum,
-          limit: take,
-          totalPages: Math.ceil(total / take),
-        },
-      });
-    } catch (error: any) {
-      res.status(500).json({ success: false, message: 'Failed to retrieve audit logs' });
-    }
-  }
-}
+export { AuditController } from './auditController';
 
 export class NotificationController {
   static async listNotifications(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -165,13 +117,29 @@ export class NotificationController {
   static async markAsRead(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const { id } = req.params;
-      await prisma.notification.update({
-        where: { id },
+      const result = await prisma.notification.updateMany({
+        where: { id, userId: req.user!.userId },
         data: { isRead: true },
       });
+      if (result.count === 0) {
+        res.status(404).json({ success: false, message: 'Notification not found' });
+        return;
+      }
       res.json({ success: true, message: 'Marked as read' });
     } catch (error: any) {
       res.status(500).json({ success: false, message: 'Failed to update notification' });
+    }
+  }
+
+  static async markAllAsRead(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      await prisma.notification.updateMany({
+        where: { userId: req.user!.userId, isRead: false },
+        data: { isRead: true },
+      });
+      res.json({ success: true, message: 'All notifications marked as read' });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: 'Failed to update notifications' });
     }
   }
 }

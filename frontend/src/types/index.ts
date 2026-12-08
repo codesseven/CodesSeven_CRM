@@ -31,7 +31,27 @@ export type ApprovalStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | '
 
 export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PARTIALLY_PAID' | 'PAID' | 'OVERDUE' | 'CANCELLED';
 
-export type ProjectStatus = 'PLANNING' | 'IN_PROGRESS' | 'TESTING' | 'ON_HOLD' | 'COMPLETED' | 'CANCELLED';
+export type ProjectStatus = 'PLANNING' | 'IN_PROGRESS' | 'TESTING' | 'IN_REVIEW' | 'ON_HOLD' | 'COMPLETED' | 'CANCELLED';
+
+export interface EmployeeProfileData {
+  id: string;
+  userId?: string;
+  designation: string;
+  department: string;
+  joiningDate?: string | null;
+  reportingManagerId?: string | null;
+  reportingManager?: {
+    id: string;
+    employeeId?: string | null;
+    name: string;
+    email?: string;
+    role?: Role;
+  } | null;
+  employmentStatus?: string;
+  address?: string | null;
+  emergencyContact?: string | null;
+  notes?: string | null;
+}
 
 export interface User {
   id: string;
@@ -43,22 +63,56 @@ export interface User {
   avatarUrl?: string | null;
   department?: string | null;
   designation?: string | null;
+  isActive?: boolean;
+  deletedAt?: string | null;
+  createdAt?: string;
+  employeeProfile?: EmployeeProfileData | null;
+  _count?: {
+    assignedLeads?: number;
+    assignedClients?: number;
+    managedProjects?: number;
+    assignedTasks?: number;
+    taskAssignments?: number;
+  };
   clientId?: string | null;
 }
 
 export interface Industry {
   id: string;
   name: string;
-  code?: string;
-  description?: string;
-  _count?: { leads: number };
+  code?: string | null;
+  description?: string | null;
+  isActive?: boolean;
+  isSystem?: boolean;
+  _count?: { leads: number; services?: number };
 }
 
 export interface ServiceItem {
   id: string;
   name: string;
   category: string;
+  industryId?: string | null;
+  industry?: { id: string; name: string; isActive?: boolean } | null;
+  description?: string | null;
   basePrice: number;
+  gstPercent?: number;
+  deliveryTime?: string | null;
+  isActive?: boolean;
+  isSystem?: boolean;
+  _count?: { leads: number };
+}
+
+export interface LeadActivity {
+  id: string;
+  leadId: string;
+  userId: string;
+  user?: { id: string; name: string; employeeId?: string; role?: Role };
+  type: string;
+  field?: string;
+  oldValue?: string;
+  newValue?: string;
+  remarks?: string;
+  createdAt: string;
 }
 
 export interface Lead {
@@ -66,18 +120,24 @@ export interface Lead {
   leadId: string;
   companyName: string;
   contactPerson: string;
+  designation?: string | null;
   phone: string;
   whatsappNumber?: string | null;
+  alternatePhone?: string | null;
   email?: string | null;
   website?: string | null;
   address?: string | null;
   city?: string | null;
   state?: string | null;
+  pincode?: string | null;
   industryName?: string | null;
   serviceRequirement?: string | null;
   leadSource: string;
+  leadType?: string;
   sourceUrl?: string | null;
   budget: number;
+  decisionMaker?: string | null;
+  expectedClosingDate?: string | null;
   priority: Priority;
   status: LeadStatus;
   assignedToId?: string | null;
@@ -88,26 +148,37 @@ export interface Lead {
   convertedClientId?: string | null;
   createdAt: string;
   updatedAt: string;
-  _count?: { followUps: number; proposals: number; quotations: number };
+  leadActivities?: LeadActivity[];
+  _count?: { followUps: number; proposals: number; quotations: number; leadActivities?: number };
 }
 
 export interface Client {
   id: string;
   clientId: string;
   companyName: string;
+  clientType?: string;
+  industryName?: string | null;
   contactPerson: string;
+  designation?: string | null;
   phone: string;
   whatsappNumber?: string | null;
+  alternatePhone?: string | null;
   email: string;
   website?: string | null;
   billingAddress?: string | null;
+  shippingAddress?: string | null;
   city?: string | null;
   state?: string | null;
   country: string;
+  postalCode?: string | null;
   gstin?: string | null;
   panNumber?: string | null;
+  paymentTerms?: string | null;
+  creditLimit?: number | null;
+  preferredPaymentMode?: string | null;
   status: ClientStatus;
   notes?: string | null;
+  assignedToId?: string | null;
   assignedTo?: { id: string; name: string; employeeId?: string };
   user?: { id: string; email: string; isActive: boolean } | null;
   createdAt: string;
@@ -152,6 +223,46 @@ export interface FollowUp {
   };
 }
 
+export interface TaskChecklistItem {
+  id: string;
+  text: string;
+  completed: boolean;
+}
+
+export interface TaskAssignment {
+  id: string;
+  taskId: string;
+  userId: string;
+  status: 'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'COMPLETED' | 'CANCELLED';
+  progressPercent: number;
+  progressNotes?: string | null;
+  startedAt?: string | null;
+  submittedAt?: string | null;
+  completedAt?: string | null;
+  user: {
+    id: string;
+    name: string;
+    employeeId?: string;
+    email?: string;
+    role?: Role;
+    employeeProfile?: { designation?: string; department?: string };
+  };
+}
+
+export interface TaskAttachment {
+  id: string;
+  taskId: string;
+  uploadedById: string;
+  originalName: string;
+  storedName: string;
+  mimeType: string;
+  extension: string;
+  fileSize: number;
+  storagePath: string;
+  createdAt: string;
+  uploadedBy?: { id: string; name: string; employeeId?: string; role?: Role };
+}
+
 export interface TaskActivity {
   id: string;
   taskId: string;
@@ -170,17 +281,23 @@ export interface Task {
   taskId: string;
   title: string;
   description?: string;
+  category?: string;
   priority: Priority;
   status: 'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'COMPLETED' | 'CANCELLED';
+  progressPercent?: number;
   startDate?: string;
   dueDate?: string;
   completedAt?: string;
   submittedForReviewAt?: string;
   completionRemarks?: string;
   reviewFeedback?: string;
+  internalRemarks?: string | null;
+  checklist?: TaskChecklistItem[] | null;
   attachments?: any;
   assignedToId?: string;
   assignedTo: { id: string; name: string; employeeId?: string; email?: string; role?: Role };
+  assignments?: TaskAssignment[];
+  taskAttachments?: TaskAttachment[];
   createdById?: string;
   createdBy?: { id: string; name: string; employeeId?: string; role?: Role };
   leadId?: string;
@@ -189,8 +306,12 @@ export interface Task {
   client?: { id: string; clientId?: string; companyName: string; contactPerson?: string; phone?: string };
   projectId?: string;
   project?: { id: string; projectId?: string; title: string; status?: string; priority?: Priority };
+  milestoneId?: string | null;
+  milestone?: { id: string; title: string; status?: string; dueDate?: string } | null;
+  dependsOnTaskId?: string | null;
+  isOverdue?: boolean;
   activities?: TaskActivity[];
-  _count?: { activities: number };
+  _count?: { activities: number; taskAttachments?: number };
   createdAt?: string;
   updatedAt?: string;
 }
@@ -332,6 +453,71 @@ export interface PaymentRecord {
   createdAt?: string;
 }
 
+export type PaymentStatusType =
+  | 'PENDING_VERIFICATION'
+  | 'CONFIRMED'
+  | 'RECONCILED'
+  | 'UNMATCHED'
+  | 'REJECTED'
+  | 'FAILED';
+
+export interface PaymentReceiptItem {
+  id: string;
+  paymentId: string;
+  invoiceId: string;
+  clientId: string;
+  amount: number;
+  paymentDate: string;
+  method: string;
+  referenceNumber?: string | null;
+  utrNumber?: string | null;
+  receiptPath?: string | null;
+  notes?: string | null;
+  status: PaymentStatusType;
+  reconciledAt?: string | null;
+  reconciliationRemarks?: string | null;
+  bankTransactionId?: string | null;
+  previousOutstanding?: number;
+  remainingBalance?: number;
+  invoice?: {
+    id: string;
+    invoiceId: string;
+    invoiceDate: string;
+    dueDate: string;
+    totalAmount: number;
+    paidAmount: number;
+    balanceAmount: number;
+    status: string;
+  };
+  client?: {
+    id: string;
+    clientId: string;
+    companyName: string;
+    contactPerson: string;
+    gstin?: string | null;
+    email?: string;
+    phone?: string;
+    billingAddress?: string | null;
+  };
+  recordedBy?: { id: string; name: string; employeeId?: string; email?: string };
+  confirmedBy?: { id: string; name: string; employeeId?: string; email?: string } | null;
+  reconciledBy?: { id: string; name: string; employeeId?: string; email?: string } | null;
+  createdAt: string;
+}
+
+export interface PaymentSummaryMetrics {
+  totalCollected: number;
+  totalReceiptsCount: number;
+  todayCollection: number;
+  todayReceiptsCount: number;
+  monthlyCollection: number;
+  monthlyReceiptsCount: number;
+  pendingReconciliationAmount: number;
+  pendingReconciliationCount: number;
+  reconciledAmount: number;
+  reconciledCount: number;
+}
+
 export interface InvoiceAdjustment {
   id: string;
   noteNumber: string;
@@ -462,13 +648,29 @@ export interface Invoice {
   createdAt: string;
 }
 
+export interface ProjectMilestoneAssignee {
+  id: string;
+  milestoneId: string;
+  userId: string;
+  user: { id: string; name: string; employeeId?: string };
+}
+
 export interface ProjectMilestone {
   id: string;
+  projectId?: string;
   title: string;
   description?: string;
+  startDate?: string;
   dueDate?: string;
+  completedAt?: string;
   status: string;
+  progressPercent?: number;
+  remarks?: string;
+  dependsOnMilestoneId?: string | null;
   order: number;
+  isOverdue?: boolean;
+  assignees?: ProjectMilestoneAssignee[];
+  tasks?: Array<{ id: string; taskId: string; title: string; status: string; progressPercent: number }>;
 }
 
 export interface ProjectMember {
@@ -477,6 +679,71 @@ export interface ProjectMember {
   userId: string;
   user: { id: string; name: string; employeeId?: string; email?: string; role?: Role };
   role: string;
+  responsibility?: string | null;
+}
+
+export interface ProjectExpense {
+  id: string;
+  projectId: string;
+  title: string;
+  category: string;
+  amount: number;
+  expenseDate: string;
+  notes?: string | null;
+  recordedById: string;
+  recordedBy?: { id: string; name: string; employeeId?: string };
+  createdAt: string;
+}
+
+export interface ProjectDocument {
+  id: string;
+  title: string;
+  fileName: string;
+  filePath: string;
+  fileSize: number;
+  mimeType: string;
+  category: string;
+  isClientVisible: boolean;
+  projectId?: string;
+  uploadedById: string;
+  uploadedBy?: { id: string; name: string; employeeId?: string; role?: Role };
+  createdAt: string;
+}
+
+export interface ProjectActivityItem {
+  id: string;
+  activityId: string;
+  type: string;
+  summary: string;
+  details?: string | null;
+  userId: string;
+  user?: { id: string; name: string; employeeId?: string; role?: Role };
+  createdAt: string;
+}
+
+export interface ProjectBudgetSummary {
+  estimatedBudget: number;
+  actualExpenses: number;
+  totalInvoiced: number;
+  paymentsReceived: number;
+  outstandingAmount: number;
+  remainingBudget: number;
+  budgetUtilizationPercent: number;
+}
+
+export interface ProjectEmployeePerformance {
+  userId: string;
+  name: string;
+  employeeId?: string;
+  email?: string;
+  projectRole: string;
+  responsibility?: string | null;
+  assignedTasks: number;
+  completedTasks: number;
+  pendingTasks: number;
+  overdueTasks: number;
+  activeProjectsCount: number;
+  completionRate: number;
 }
 
 export interface Project {
@@ -485,9 +752,20 @@ export interface Project {
   title: string;
   description?: string;
   clientId?: string;
-  client: { id: string; clientId?: string; companyName: string; contactPerson: string; phone?: string };
+  client: {
+    id: string;
+    clientId?: string;
+    companyName: string;
+    contactPerson: string;
+    email?: string;
+    phone?: string;
+    gstin?: string;
+    billingAddress?: string;
+    city?: string;
+    state?: string;
+  };
   managerId?: string;
-  manager: { id: string; name: string; employeeId?: string; email?: string };
+  manager: { id: string; name: string; employeeId?: string; email?: string; role?: Role };
   progressPercent: number;
   priority?: Priority;
   status: ProjectStatus;
@@ -496,24 +774,67 @@ export interface Project {
   actualEndDate?: string;
   budget: number;
   spent: number;
+  isOverdue?: boolean;
+  canManage?: boolean;
+  repositoryUrl?: string;
   stagingUrl?: string;
   liveUrl?: string;
   internalNotes?: string;
   members?: ProjectMember[];
   milestones?: ProjectMilestone[];
+  tasks?: Task[];
+  documents?: ProjectDocument[];
+  invoices?: Invoice[];
+  expenses?: ProjectExpense[];
+  activities?: ProjectActivityItem[];
+  budgetSummary?: ProjectBudgetSummary;
+  employeePerformance?: ProjectEmployeePerformance[];
+  metrics?: {
+    overallProgress: number;
+    milestonesTotal: number;
+    milestonesCompleted: number;
+    milestonesOverdue: number;
+    tasksTotal: number;
+    tasksCompleted: number;
+    tasksPending: number;
+    tasksOverdue: number;
+    estimatedBudget: number;
+    actualExpenses: number;
+    paymentsReceived: number;
+    outstandingAmount: number;
+    remainingBudget: number;
+    budgetUtilizationPercent: number;
+  };
+  permissions?: {
+    isAdmin: boolean;
+    isProjectManager: boolean;
+    canManageProject: boolean;
+    canManageTeam: boolean;
+    canChangeManager: boolean;
+    canManageBudget: boolean;
+    canUploadDocuments: boolean;
+  };
   _count?: { tasks: number; milestones: number; invoices: number; documents: number };
   createdAt: string;
 }
 
 export interface AuditLog {
   id: string;
+  userId?: string | null;
   action: string;
   entity: string;
-  entityId?: string;
-  user?: { name: string; employeeId?: string; role: Role };
-  ipAddress?: string;
-  oldValues?: string;
-  newValues?: string;
+  entityId?: string | null;
+  user?: { id?: string; name: string; employeeId?: string; email?: string; role: Role };
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  deviceInfo?: {
+    browser: string;
+    os: string;
+    device: string;
+    summary: string;
+  };
+  oldValues?: string | null;
+  newValues?: string | null;
   createdAt: string;
 }
 
@@ -527,4 +848,195 @@ export interface CommunicationLog {
   errorReason?: string;
   sentAt?: string;
   createdAt: string;
+}
+
+export type PermissionAction = 'view' | 'create' | 'edit' | 'delete' | 'export' | 'manage';
+export type OverrideState = 'INHERIT' | 'ALLOW' | 'DENY';
+
+export type ModuleKey =
+  | 'DASHBOARD'
+  | 'LEADS'
+  | 'CLIENTS'
+  | 'FOLLOWUPS'
+  | 'TASKS'
+  | 'PROPOSALS'
+  | 'QUOTATIONS'
+  | 'INVOICES'
+  | 'PAYMENTS'
+  | 'PROJECTS'
+  | 'REPORTS'
+  | 'COMMUNICATIONS'
+  | 'EMPLOYEES'
+  | 'ROLE_ACCESS_POLICY'
+  | 'CATALOG'
+  | 'AUDIT_LOGS'
+  | 'EXCEL_MIGRATION'
+  | 'SETTINGS_BRANDING'
+  | 'SETTINGS_GST_BANKING'
+  | 'SETTINGS_WHATSAPP'
+  | 'SETTINGS_EMAIL'
+  | 'SETTINGS_BACKUPS'
+  | 'SETTINGS_SECURITY';
+
+export interface PermissionFlags {
+  view: boolean;
+  create: boolean;
+  edit: boolean;
+  delete: boolean;
+  export: boolean;
+  manage: boolean;
+}
+
+export interface ActionOverrideFlags {
+  view: OverrideState;
+  create: OverrideState;
+  edit: OverrideState;
+  delete: OverrideState;
+  export: OverrideState;
+  manage: OverrideState;
+}
+
+export interface RbacModuleDefinition {
+  key: ModuleKey;
+  group: string;
+  groupLabel: string;
+  label: string;
+  description: string;
+  routePath: string;
+  applicableActions: PermissionAction[];
+  isLocked?: boolean;
+}
+
+export interface EmployeeRbacSummary {
+  totalModules: number;
+  grantedModules: number;
+  restrictedModules: number;
+  customizedModulesCount: number;
+  customizedActionsCount: number;
+  enabledModuleKeys: ModuleKey[];
+  disabledModuleKeys: ModuleKey[];
+}
+
+export interface EmployeeRbacListItem {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  isActive: boolean;
+  department: string | null;
+  designation: string | null;
+  employeeCode: string | null;
+  isImmutable: boolean;
+  summary: EmployeeRbacSummary;
+}
+
+export interface EmployeeAccessProfile {
+  employee: {
+    id: string;
+    name: string;
+    email: string;
+    role: Role;
+    isActive: boolean;
+    department: string | null;
+    designation: string | null;
+    employeeCode: string | null;
+    isImmutable: boolean;
+  };
+  roleDefaults: Record<ModuleKey, PermissionFlags>;
+  overrides: Record<ModuleKey, ActionOverrideFlags>;
+  effective: Record<ModuleKey, PermissionFlags>;
+  summary: EmployeeRbacSummary;
+}
+
+export type ClientModuleKey =
+  | 'PORTAL_OVERVIEW'
+  | 'PORTAL_PROPOSALS'
+  | 'PORTAL_PROPOSAL_RESPONSE'
+  | 'PORTAL_QUOTATIONS'
+  | 'PORTAL_QUOTATION_APPROVAL'
+  | 'PORTAL_INVOICES_PAYMENTS'
+  | 'PORTAL_PAYMENT_SUBMISSION'
+  | 'PORTAL_PROJECTS'
+  | 'PORTAL_DELIVERABLES'
+  | 'PORTAL_SUPPORT_TICKETS'
+  | 'PORTAL_PROFILE';
+
+export type ClientPermissionDecision = 'ALLOW' | 'DENY' | 'REQUIRE_ADMIN_APPROVAL';
+export type ClientOverrideDecision = 'INHERIT' | ClientPermissionDecision;
+export type ClientModuleOverrideState = 'INHERIT' | 'ALLOW' | 'DENY';
+
+export interface ClientActionDefinition {
+  key: string;
+  label: string;
+  description: string;
+  defaultValue: ClientPermissionDecision;
+  allowedDecisions: ClientPermissionDecision[];
+}
+
+export interface ClientPortalModuleDefinition {
+  key: ClientModuleKey;
+  order: number;
+  label: string;
+  description: string;
+  routePath: string;
+  primaryViewAction: string;
+  actions: ClientActionDefinition[];
+}
+
+export interface ClientModulePolicyState {
+  enabled: boolean;
+  permissions: Record<string, ClientPermissionDecision>;
+}
+
+export type ClientPolicyMatrix = Record<ClientModuleKey, ClientModulePolicyState>;
+
+export interface ClientModuleOverrideStateObj {
+  enabledOverride: ClientModuleOverrideState;
+  actionOverrides: Record<string, ClientOverrideDecision>;
+}
+
+export interface ClientRbacSummary {
+  totalModules: number;
+  enabledModules: number;
+  disabledModules: number;
+  customizedModulesCount: number;
+  customizedActionsCount: number;
+}
+
+export interface ClientRbacListItem {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+  clientProfile: {
+    id: string;
+    clientId: string;
+    companyName: string;
+    contactPerson: string;
+    status: string;
+    city?: string | null;
+  } | null;
+  summary: ClientRbacSummary;
+}
+
+export interface ClientAccessProfile {
+  clientUser: {
+    id: string;
+    name: string;
+    email: string;
+    role: Role;
+    isActive: boolean;
+    clientProfile: {
+      id: string;
+      clientId: string;
+      companyName: string;
+      contactPerson: string;
+      status: string;
+      city?: string | null;
+    } | null;
+  };
+  roleDefaults: ClientPolicyMatrix;
+  overrides: Record<ClientModuleKey, ClientModuleOverrideStateObj>;
+  effective: ClientPolicyMatrix;
+  summary: ClientRbacSummary;
 }

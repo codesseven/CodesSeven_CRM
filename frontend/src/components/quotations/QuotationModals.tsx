@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
-import { Quotation, QuotationItem, QuotationRevision, Lead, Client } from '../../types';
+import { Quotation, QuotationItem, QuotationRevision, Lead, Client, ServiceItem } from '../../types';
 import {
   X,
   Plus,
@@ -84,8 +84,18 @@ export const CreateEditQuotationModal: React.FC<CreateEditQuotationModalProps> =
     },
   ]);
 
+  const [catalogServices, setCatalogServices] = useState<ServiceItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      api
+        .get('/catalog/services?activeOnly=true')
+        .then((res) => setCatalogServices(res.data.data || []))
+        .catch(() => {});
+    }
+  }, [isOpen]);
 
   // Pre-fill if editing
   useEffect(() => {
@@ -206,6 +216,33 @@ export const CreateEditQuotationModal: React.FC<CreateEditQuotationModalProps> =
   const removeItem = (index: number) => {
     if (items.length > 1) {
       setItems(items.filter((_, idx) => idx !== index));
+    }
+  };
+
+  const applyCatalogServiceToItem = (index: number, serviceId: string) => {
+    const srv = catalogServices.find((s) => s.id === serviceId);
+    if (!srv) return;
+    const updated = [...items];
+    const current = updated[index];
+    const qty = Math.max(1, Number(current.quantity) || 1);
+    const unitPrice = Number(srv.basePrice || 0);
+    const disc = Math.max(0, Number(current.discount) || 0);
+    const gst = srv.gstPercent !== undefined ? Number(srv.gstPercent) : taxRate;
+    const descParts = [
+      srv.description || '',
+      srv.deliveryTime ? `Estimated Delivery: ${srv.deliveryTime}` : '',
+    ].filter(Boolean);
+    updated[index] = {
+      ...current,
+      title: srv.name,
+      description: descParts.join(' • ') || current.description || '',
+      unitPrice,
+      taxRate: gst,
+      amount: Math.max(0, qty * unitPrice - disc),
+    };
+    setItems(updated);
+    if (items.length === 1 && srv.gstPercent !== undefined) {
+      setTaxRate(Number(srv.gstPercent));
     }
   };
 
@@ -485,6 +522,23 @@ export const CreateEditQuotationModal: React.FC<CreateEditQuotationModalProps> =
                 {items.map((item, idx) => (
                   <div key={idx} className="p-3 grid grid-cols-12 gap-2 items-start hover:bg-slate-50/50 transition">
                     <div className="col-span-5 space-y-1">
+                      {catalogServices.length > 0 && (
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            if (e.target.value) applyCatalogServiceToItem(idx, e.target.value);
+                          }}
+                          className="w-full px-2 py-1 text-[11px] bg-brand-50/70 text-brand-700 border border-brand-200/80 rounded-lg font-semibold"
+                        >
+                          <option value="">Pick from Service Catalog (auto-fill price)...</option>
+                          {catalogServices.map((srv) => (
+                            <option key={srv.id} value={srv.id}>
+                              {srv.name} ({srv.industry?.name || srv.category}) — ₹
+                              {Number(srv.basePrice).toLocaleString('en-IN')}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <input
                         type="text"
                         required

@@ -5,10 +5,11 @@ import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { generateEntityId } from '../services/idGeneratorService';
 import { PDFService } from '../services/pdfService';
+import { SettingsService } from '../services/settingsService';
 import { EmailService } from '../services/emailService';
 import { WhatsAppService } from '../services/whatsappService';
 import { logAudit } from '../middleware/auditMiddleware';
-import { InvoiceStatus, PaymentMethod, PaymentStatus, Role, AdjustmentType } from '@prisma/client';
+import { InvoiceStatus, PaymentMethod, PaymentStatus, Role, AdjustmentType, ClientStatus } from '@prisma/client';
 
 export class InvoiceController {
   /**
@@ -25,6 +26,53 @@ export class InvoiceController {
     }
     const state = (client.billingAddress || client.state || client.city || '').toLowerCase();
     return !(state.includes('maharashtra') || state.includes('pune') || state.includes('mumbai'));
+  }
+
+  private static async canAccessInvoice(req: AuthenticatedRequest, invoice: any): Promise<boolean> {
+    if (!req.user) return false;
+
+    if (
+      req.user.role === Role.SUPER_ADMIN ||
+      req.user.role === Role.ADMIN ||
+      req.user.role === Role.ACCOUNTS ||
+      req.user.role === Role.SALES_MANAGER
+    ) {
+      return true;
+    }
+
+    if (req.user.role === Role.CLIENT) {
+      const clientRec = await prisma.client.findFirst({
+        where: {
+          userId: req.user.userId,
+          status: { not: ClientStatus.INACTIVE },
+          user: { isActive: true },
+        },
+        select: { id: true },
+      });
+      return Boolean(clientRec && clientRec.id === invoice.clientId);
+    }
+
+    if (req.user.role === Role.EMPLOYEE) {
+      if (invoice.createdById === req.user.userId) return true;
+      if (invoice.client?.assignedToId === req.user.userId) return true;
+      if (invoice.project?.managerId === req.user.userId) return true;
+      if (invoice.quotation?.assignedToId === req.user.userId) return true;
+      if (invoice.projectId) {
+        const member = await prisma.projectMember.findUnique({
+          where: {
+            projectId_userId: {
+              projectId: invoice.projectId,
+              userId: req.user.userId,
+            },
+          },
+          select: { id: true },
+        });
+        if (member) return true;
+      }
+      return false;
+    }
+
+    return false;
   }
 
   /**
@@ -47,14 +95,35 @@ export class InvoiceController {
 
       const where: any = {};
 
-      // Role check: If CLIENT, only show their own invoices
+      // Role check: If CLIENT, only show their own active account invoices
       if (req.user?.role === Role.CLIENT) {
-        const clientRec = await prisma.client.findFirst({ where: { userId: req.user.userId } });
+        const clientRec = await prisma.client.findFirst({
+          where: {
+            userId: req.user.userId,
+            status: { not: ClientStatus.INACTIVE },
+            user: { isActive: true },
+          },
+        });
         if (clientRec) {
           where.clientId = clientRec.id;
         } else {
-          res.json({ success: true, count: 0, data: [] });
+          res.status(403).json({ success: false, message: 'No active client profile associated with this account' });
           return;
+        }
+      } else if (req.user?.role === Role.EMPLOYEE) {
+        where.AND = [
+          {
+            OR: [
+              { createdById: req.user.userId },
+              { client: { assignedToId: req.user.userId } },
+              { project: { managerId: req.user.userId } },
+              { project: { members: { some: { userId: req.user.userId } } } },
+              { quotation: { assignedToId: req.user.userId } },
+            ],
+          },
+        ];
+        if (clientId) {
+          where.AND.push({ clientId: String(clientId) });
         }
       } else if (clientId) {
         where.clientId = String(clientId);
@@ -168,13 +237,10 @@ export class InvoiceController {
         return;
       }
 
-      // Client portal protection
-      if (req.user?.role === Role.CLIENT) {
-        const clientRec = await prisma.client.findFirst({ where: { userId: req.user.userId } });
-        if (!clientRec || clientRec.id !== invoice.clientId) {
-          res.status(403).json({ success: false, message: 'Access denied to this invoice.' });
-          return;
-        }
+      const allowed = await InvoiceController.canAccessInvoice(req, invoice);
+      if (!allowed) {
+        res.status(403).json({ success: false, message: 'Access denied to this invoice.' });
+        return;
       }
 
       res.json({ success: true, data: invoice });
@@ -197,7 +263,7 @@ export class InvoiceController {
         invoiceDate,
         discount = 0,
         isInterState,
-        taxRate = 18,
+        taxRate,
         templateName = 'PREMIUM_BUSINESS',
         notes,
         terms,
@@ -232,9 +298,11 @@ export class InvoiceController {
         };
       });
 
+      const defaultGstRate = await SettingsService.getDefaultGstRate();
       const disc = Math.min(subtotal, Math.max(0, parseFloat(discount) || 0));
       const taxableValue = Math.max(0, subtotal - disc);
-      const taxRateNum = parseFloat(taxRate) || 18;
+      const parsedRate = taxRate !== undefined && taxRate !== null && taxRate !== '' ? parseFloat(taxRate) : defaultGstRate;
+      const taxRateNum = Number.isFinite(parsedRate) ? parsedRate : defaultGstRate;
       const totalTax = Math.round(((taxableValue * taxRateNum) / 100) * 100) / 100;
 
       let cgst = 0;
@@ -338,9 +406,11 @@ export class InvoiceController {
         };
       });
 
+      const defaultGstRate = await SettingsService.getDefaultGstRate();
       const disc = Math.min(subtotal, Math.max(0, parseFloat(discount) || 0));
       const taxableValue = Math.max(0, subtotal - disc);
-      const taxRateNum = parseFloat(taxRate) || 18;
+      const parsedRate = taxRate !== undefined && taxRate !== null && taxRate !== '' ? parseFloat(taxRate) : defaultGstRate;
+      const taxRateNum = Number.isFinite(parsedRate) ? parsedRate : defaultGstRate;
       const totalTax = Math.round(((taxableValue * taxRateNum) / 100) * 100) / 100;
 
       const interStateVal = isInterState !== undefined ? Boolean(isInterState) : existing.isInterState;
@@ -412,18 +482,28 @@ export class InvoiceController {
       }
 
       const payAmount = Math.round(Number(amount) * 100) / 100;
-      if (payAmount > invoice.balanceAmount + 0.01) {
+      const validExistingPaid = invoice.payments
+        .filter((p) => p.status !== PaymentStatus.REJECTED && p.status !== PaymentStatus.FAILED)
+        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+      if (payAmount > invoice.balanceAmount + 0.01 || validExistingPaid + payAmount > invoice.totalAmount + 0.01) {
         res.status(400).json({
           success: false,
-          message: `Payment amount (₹${payAmount}) cannot exceed outstanding balance (₹${invoice.balanceAmount})`,
+          message: `Payment amount (₹${payAmount}) cannot exceed remaining invoice balance (₹${Math.max(
+            0,
+            Math.round((invoice.totalAmount - validExistingPaid) * 100) / 100
+          )})`,
         });
         return;
       }
 
-      // Duplicate Payment Protection (check UTR or reference)
+      // Duplicate Payment Protection (check UTR across non-rejected payments)
       if (utrNumber && utrNumber.trim()) {
         const existingUtr = await prisma.payment.findFirst({
-          where: { utrNumber: utrNumber.trim() },
+          where: {
+            utrNumber: utrNumber.trim(),
+            status: { notIn: [PaymentStatus.REJECTED, PaymentStatus.FAILED] },
+          },
         });
         if (existingUtr) {
           res.status(400).json({
@@ -435,6 +515,12 @@ export class InvoiceController {
       }
 
       const paymentId = await generateEntityId('PAYMENT');
+      const selectedMethod = method ? (method as PaymentMethod) : PaymentMethod.BANK_TRANSFER;
+      // Do NOT automatically mark bank/UTR payments as verified/reconciled merely because UTR was entered
+      const initialPaymentStatus =
+        selectedMethod === PaymentMethod.CASH
+          ? PaymentStatus.CONFIRMED
+          : PaymentStatus.PENDING_VERIFICATION;
 
       const payment = await prisma.$transaction(async (tx) => {
         const p = await tx.payment.create({
@@ -444,17 +530,18 @@ export class InvoiceController {
             clientId: invoice.clientId,
             amount: payAmount,
             paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
-            method: method ? (method as PaymentMethod) : PaymentMethod.BANK_TRANSFER,
+            method: selectedMethod,
             referenceNumber: referenceNumber?.trim() || null,
             utrNumber: utrNumber?.trim() || null,
             notes: notes?.trim() || null,
-            status: PaymentStatus.CONFIRMED,
+            status: initialPaymentStatus,
             recordedById: req.user!.userId,
-            confirmedById: req.user!.userId,
+            confirmedById:
+              initialPaymentStatus === PaymentStatus.CONFIRMED ? req.user!.userId : null,
           },
         });
 
-        const newPaidAmount = Math.round((invoice.paidAmount + payAmount) * 100) / 100;
+        const newPaidAmount = Math.round((validExistingPaid + payAmount) * 100) / 100;
         const newBalanceAmount = Math.max(0, Math.round((invoice.totalAmount - newPaidAmount) * 100) / 100);
         const newStatus = newBalanceAmount <= 0.01 ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
 
@@ -467,16 +554,13 @@ export class InvoiceController {
           },
         });
 
-        // Auto-create or match in BankTransaction for reconciliation
+        // Create BankTransaction as UNMATCHED awaiting explicit Accounts/Super Admin reconciliation
         if (utrNumber && utrNumber.trim()) {
           await tx.bankTransaction.upsert({
             where: { utrNumber: utrNumber.trim() },
             update: {
-              matchStatus: 'MATCHED',
-              matchedPaymentId: p.id,
-              matchedInvoiceId: invoice.id,
-              matchedAt: new Date(),
-              matchedById: req.user!.userId,
+              amount: payAmount,
+              description: `Pending reconciliation: ${invoice.invoiceId} (${paymentId})`,
             },
             create: {
               transactionId: `TXN-${Date.now()}`,
@@ -484,12 +568,8 @@ export class InvoiceController {
               amount: payAmount,
               type: 'CREDIT',
               utrNumber: utrNumber.trim(),
-              description: `Payment for ${invoice.invoiceId} via ${method || 'BANK'}`,
-              matchStatus: 'MATCHED',
-              matchedPaymentId: p.id,
-              matchedInvoiceId: invoice.id,
-              matchedAt: new Date(),
-              matchedById: req.user!.userId,
+              description: `Pending reconciliation: ${invoice.invoiceId} via ${selectedMethod}`,
+              matchStatus: 'UNMATCHED',
             },
           });
         }
@@ -608,7 +688,8 @@ export class InvoiceController {
       });
 
       // Generate PDF for the Credit / Debit Note
-      const pdfFilename = await PDFService.generateAdjustmentNotePDF(adjustment);
+      const brand = await SettingsService.getBrandInfo();
+      const pdfFilename = await PDFService.generateAdjustmentNotePDF(adjustment, brand);
       await prisma.invoiceAdjustment.update({
         where: { id: adjustment.id },
         data: { pdfPath: pdfFilename },
@@ -1187,14 +1268,19 @@ export class InvoiceController {
   }
 
   /**
-   * 13. PDF Generation & Download
+   * 13. Authenticated PDF Generation & Streaming Download
    */
   static async generatePDF(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: 'Authentication required. No token provided.' });
+        return;
+      }
+
       const { id } = req.params;
-      const invoice = await prisma.invoice.findUnique({
-        where: { id },
-        include: { client: true, items: true },
+      const invoice = await prisma.invoice.findFirst({
+        where: { OR: [{ id }, { invoiceId: id }] },
+        include: { client: true, items: { orderBy: { itemOrder: 'asc' } }, project: true, quotation: true },
       });
 
       if (!invoice) {
@@ -1202,19 +1288,37 @@ export class InvoiceController {
         return;
       }
 
-      const filename = await PDFService.generateInvoicePDF(invoice);
+      const allowed = await InvoiceController.canAccessInvoice(req, invoice);
+      if (!allowed) {
+        res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have permission to download this invoice PDF.',
+        });
+        return;
+      }
+
+      const brand = await SettingsService.getBrandInfo();
+      const filename = await PDFService.generateInvoicePDF(invoice, brand);
 
       await prisma.invoice.update({
-        where: { id },
+        where: { id: invoice.id },
         data: { pdfPath: filename, pdfGeneratedAt: new Date() },
       });
 
-      res.json({
-        success: true,
-        message: 'Invoice PDF generated successfully',
-        downloadUrl: `/api/finance/invoices/download/${filename}`,
-        filename,
-      });
+      const safeFile = path.basename(filename);
+      const pdfFilePath = path.resolve(__dirname, '../../storage', safeFile);
+      if (!fs.existsSync(pdfFilePath)) {
+        res.status(500).json({ success: false, message: 'Generated invoice PDF could not be located on disk' });
+        return;
+      }
+
+      const downloadFilename = `${invoice.invoiceId.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(pdfFilePath);
     } catch (error: any) {
       console.error('Invoice PDF error:', error);
       res.status(500).json({ success: false, message: 'Failed to generate invoice PDF' });
@@ -1223,16 +1327,49 @@ export class InvoiceController {
 
   static async downloadPDF(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: 'Authentication required. No token provided.' });
+        return;
+      }
+
       const { filename } = req.params;
       const safeFilename = path.basename(filename);
-      const filePath = path.resolve(__dirname, '../../storage', safeFilename);
+      const derivedInvoiceId = safeFilename.replace(/^Invoice-/i, '').replace(/\.pdf$/i, '');
 
+      const invoice = await prisma.invoice.findFirst({
+        where: {
+          OR: [{ pdfPath: safeFilename }, { invoiceId: derivedInvoiceId }],
+        },
+        include: { client: true, project: true, quotation: true },
+      });
+
+      if (!invoice) {
+        res.status(404).json({ success: false, message: 'Invoice record not found for requested PDF' });
+        return;
+      }
+
+      const allowed = await InvoiceController.canAccessInvoice(req, invoice);
+      if (!allowed) {
+        res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have permission to download this invoice PDF.',
+        });
+        return;
+      }
+
+      const filePath = path.resolve(__dirname, '../../storage', safeFilename);
       if (!fs.existsSync(filePath)) {
         res.status(404).json({ success: false, message: 'Invoice file not found' });
         return;
       }
 
-      res.download(filePath, safeFilename);
+      const downloadFilename = `${invoice.invoiceId.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(filePath);
     } catch (error: any) {
       res.status(500).json({ success: false, message: 'Error downloading invoice' });
     }
@@ -1275,7 +1412,8 @@ export class InvoiceController {
 
       let pdfFilename = invoice.pdfPath;
       if (!pdfFilename) {
-        pdfFilename = await PDFService.generateInvoicePDF(invoice);
+        const brand = await SettingsService.getBrandInfo();
+        pdfFilename = await PDFService.generateInvoicePDF(invoice, brand);
         await prisma.invoice.update({ where: { id }, data: { pdfPath: pdfFilename } });
       }
 
@@ -1313,7 +1451,7 @@ export class InvoiceController {
           return;
         }
 
-        const template = EmailService.renderTemplate('INVOICE', {
+        const template = await EmailService.renderTemplateWithSettings('INVOICE', {
           contactPerson,
           invoiceId: invoice.invoiceId,
           totalAmount: invoice.totalAmount,

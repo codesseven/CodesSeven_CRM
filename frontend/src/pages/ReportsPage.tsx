@@ -51,7 +51,7 @@ export const ReportsPage: React.FC = () => {
   // Fetch initial dashboard data & available industries
   useEffect(() => {
     Promise.all([
-      api.get('/dashboard/admin').then((res) => setData(res.data.data)),
+      api.get('/dashboard/admin').then((res) => setData(res.data.data)).catch(() => null),
       api.get('/catalog/industries').then((res) => {
         if (Array.isArray(res.data.data)) {
           setIndustries(res.data.data.map((i: any) => i.name));

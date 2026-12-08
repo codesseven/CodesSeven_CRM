@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { prisma } from '../config/prisma';
 import { CommunicationChannel, CommunicationStatus } from '@prisma/client';
+import { SettingsService } from './settingsService';
 
 export interface EmailOptions {
   to: string;
@@ -22,26 +23,44 @@ export interface EmailOptions {
   userId?: string;
 }
 
-export class EmailService {
-  // Returns a real SMTP transporter if credentials exist, otherwise creates
-  // a free Ethereal (https://ethereal.email) test account for demo purposes.
-  private static async getTransporterWithFallback(): Promise<{ transporter: nodemailer.Transporter; from: string }> {
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPass = process.env.SMTP_PASS;
-    const fromAddress = process.env.EMAIL_FROM || 'CodesSeven CRM <info@codesseven.com>';
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
-    if (smtpUser && smtpPass) {
-      // Real SMTP configured — use it
+function interpolateTemplate(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key) => {
+    return key in vars ? vars[key] : '';
+  });
+}
+
+export class EmailService {
+  private static async getTransporterWithFallback(): Promise<{
+    transporter: nodemailer.Transporter;
+    from: string;
+    isDemoFallback: boolean;
+  }> {
+    const emailCfg = await SettingsService.getEmailConfig();
+    const smtpUser = emailCfg.smtpUser;
+    const smtpPass = emailCfg.smtpPass;
+    const fromAddress = `${emailCfg.senderName} <${emailCfg.senderEmail}>`;
+
+    if (smtpUser && smtpPass && emailCfg.smtpHost) {
       const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST || 'smtp.gmail.com',
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: process.env.SMTP_SECURE === 'true',
+        host: emailCfg.smtpHost,
+        port: emailCfg.smtpPort,
+        secure: emailCfg.smtpSecure || emailCfg.smtpPort === 465,
         auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
       });
-      return { transporter, from: fromAddress };
+      return { transporter, from: fromAddress, isDemoFallback: false };
     }
 
-    // No SMTP credentials — auto-create a free Ethereal demo account
     console.log('\n📧 [DEMO] No SMTP credentials found. Creating Ethereal demo email account...');
     const testAccount = await nodemailer.createTestAccount();
     const transporter = nodemailer.createTransport({
@@ -50,28 +69,100 @@ export class EmailService {
       secure: false,
       auth: { user: testAccount.user, pass: testAccount.pass },
     });
-    console.log(`📧 [DEMO] Ethereal account: ${testAccount.user}`);
-    return { transporter, from: `CodesSeven CRM <${testAccount.user}>` };
+    return { transporter, from: `${emailCfg.senderName} <${testAccount.user}>`, isDemoFallback: true };
   }
 
-  /** @deprecated Use getTransporterWithFallback instead */
-  private static getTransporter() {
-    return nodemailer.createTransport({
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: Number(process.env.SMTP_PORT) || 587,
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
+  /**
+   * Verify real SMTP connection and send a live test email (never fakes success when SMTP is missing).
+   */
+  static async testSmtpConnection(
+    recipientEmail: string,
+    userId?: string
+  ): Promise<{ success: boolean; message: string; messageId?: string }> {
+    const emailCfg = await SettingsService.getEmailConfig();
+    const brand = await SettingsService.getBrandInfo();
+
+    if (!emailCfg.smtpHost || !emailCfg.smtpUser || !emailCfg.smtpPass) {
+      return {
+        success: false,
+        message: 'SMTP Host, SMTP Username, and SMTP Password must be configured and saved before testing.',
+      };
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: emailCfg.smtpHost,
+      port: emailCfg.smtpPort,
+      secure: emailCfg.smtpSecure || emailCfg.smtpPort === 465,
+      auth: { user: emailCfg.smtpUser, pass: emailCfg.smtpPass },
+      connectionTimeout: 12000,
+      greetingTimeout: 12000,
     });
+
+    try {
+      await transporter.verify();
+
+      const fromAddress = `${emailCfg.senderName} <${emailCfg.senderEmail}>`;
+      const info = await transporter.sendMail({
+        from: fromAddress,
+        to: recipientEmail,
+        subject: `${brand.name} — SMTP Email Integration Verified`,
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 560px; margin: auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+            <div style="background-color: #0f172a; padding: 20px; text-align: center;">
+              <h2 style="color: #ffffff; margin: 0; font-size: 18px;">${escapeHtml(brand.name)}</h2>
+              <p style="color: #00d2ff; margin: 4px 0 0 0; font-size: 12px;">SMTP Configuration Test</p>
+            </div>
+            <div style="padding: 24px; color: #1e293b; font-size: 13px; line-height: 1.6;">
+              <p>Hello,</p>
+              <p>Your CRM SMTP configuration on <strong>${escapeHtml(emailCfg.smtpHost)}:${emailCfg.smtpPort}</strong> has been verified and is ready to deliver invoices, quotations, and alerts.</p>
+              <p style="color: #64748b; font-size: 11px; margin-top: 16px;">Tested at ${new Date().toISOString()}</p>
+            </div>
+          </div>
+        `,
+      });
+
+      await prisma.communicationLog.create({
+        data: {
+          channel: CommunicationChannel.EMAIL,
+          recipient: recipientEmail,
+          subject: `${brand.name} — SMTP Email Integration Verified`,
+          templateName: 'SMTP_TEST',
+          payload: JSON.stringify({ to: recipientEmail, host: emailCfg.smtpHost, port: emailCfg.smtpPort }),
+          status: CommunicationStatus.SENT,
+          externalMessageId: info.messageId,
+          sentById: userId || null,
+          sentAt: new Date(),
+        },
+      });
+
+      return {
+        success: true,
+        message: `SMTP verified and test email sent to ${recipientEmail}.`,
+        messageId: info.messageId,
+      };
+    } catch (error: any) {
+      const errorMsg = error?.message || 'SMTP verification or delivery failed.';
+      await prisma.communicationLog.create({
+        data: {
+          channel: CommunicationChannel.EMAIL,
+          recipient: recipientEmail,
+          subject: `${brand.name} — SMTP Email Integration Test`,
+          templateName: 'SMTP_TEST',
+          payload: JSON.stringify({ to: recipientEmail, host: emailCfg.smtpHost, port: emailCfg.smtpPort }),
+          status: CommunicationStatus.FAILED,
+          errorReason: errorMsg,
+          sentById: userId || null,
+        },
+      });
+      return { success: false, message: `SMTP Test Failed: ${errorMsg}` };
+    }
   }
 
   static async sendEmail(options: EmailOptions): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    const provider = process.env.EMAIL_PROVIDER || 'resend';
-    const fromAddress = process.env.EMAIL_FROM || 'CodesSeven CRM <info@codesseven.com>';
+    const emailCfg = await SettingsService.getEmailConfig();
+    const provider = emailCfg.provider || 'smtp';
+    const fromAddress = `${emailCfg.senderName} <${emailCfg.senderEmail}>`;
 
-    // Prepare log record
     const log = await prisma.communicationLog.create({
       data: {
         channel: CommunicationChannel.EMAIL,
@@ -92,8 +183,7 @@ export class EmailService {
     try {
       let externalId = '';
 
-      if (provider === 'resend' && process.env.RESEND_API_KEY) {
-        // Send via Resend API
+      if (provider === 'resend' && emailCfg.resendApiKey) {
         const payload: any = {
           from: fromAddress,
           to: [options.to],
@@ -115,14 +205,13 @@ export class EmailService {
 
         const response = await axios.post('https://api.resend.com/emails', payload, {
           headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            Authorization: `Bearer ${emailCfg.resendApiKey}`,
             'Content-Type': 'application/json',
           },
         });
 
         externalId = response.data?.id || 'resend-ok';
       } else {
-        // SMTP with Ethereal fallback for demo (auto-creates free test account)
         const { transporter, from } = await EmailService.getTransporterWithFallback();
         const mailOptions: any = {
           from,
@@ -145,14 +234,12 @@ export class EmailService {
         const info = await transporter.sendMail(mailOptions);
         externalId = info.messageId;
 
-        // If Ethereal was used, print preview URL in console
         const previewUrl = nodemailer.getTestMessageUrl(info);
         if (previewUrl) {
-          console.log(`\n📬 [DEMO] Email Preview URL (open in browser):\n👉  ${previewUrl}\n`);
+          console.log(`\n📬 [DEMO] Email Preview URL:\n👉  ${previewUrl}\n`);
         }
       }
 
-      // Update log to SENT
       await prisma.communicationLog.update({
         where: { id: log.id },
         data: {
@@ -176,10 +263,75 @@ export class EmailService {
     }
   }
 
-  // Pre-configured email templates
+  /**
+   * Render email template using persisted SystemSetting branding and customizable Invoice Email Template.
+   */
+  static async renderTemplateWithSettings(
+    templateName: string,
+    data: Record<string, any>
+  ): Promise<{ subject: string; html: string }> {
+    const [brand, emailCfg] = await Promise.all([
+      SettingsService.getBrandInfo(),
+      SettingsService.getEmailConfig(),
+    ]);
+
+    if (templateName === 'INVOICE') {
+      const vars: Record<string, string> = {
+        contactPerson: escapeHtml(data.contactPerson || 'Client'),
+        invoiceId: escapeHtml(data.invoiceId || ''),
+        totalAmount: escapeHtml(Number(data.totalAmount || 0).toLocaleString('en-IN')),
+        dueDate: escapeHtml(data.dueDate || ''),
+        balanceAmount: escapeHtml(Number(data.balanceAmount || 0).toLocaleString('en-IN')),
+        companyName: escapeHtml(brand.name),
+      };
+
+      const subject = interpolateTemplate(emailCfg.invoiceSubjectTemplate, vars);
+      const bodyHtml = interpolateTemplate(emailCfg.invoiceBodyTemplate, vars);
+
+      const headerHtml = `
+        <div style="background-color: #0f172a; padding: 24px; text-align: center; border-radius: 8px 8px 0 0;">
+          <h1 style="color: #ffffff; margin: 0; font-family: 'Segoe UI', Tahoma, sans-serif; font-size: 24px;">${escapeHtml(brand.name)}</h1>
+          <p style="color: #00d2ff; margin: 6px 0 0 0; font-size: 13px;">${escapeHtml(brand.tagline)}</p>
+        </div>
+      `;
+      const footerHtml = `
+        <div style="background-color: #f1f5f9; padding: 20px; text-align: center; font-size: 12px; color: #64748b; border-radius: 0 0 8px 8px; margin-top: 24px;">
+          <p style="margin: 0;"><strong>${escapeHtml(brand.name)}</strong> • ${escapeHtml(brand.address)}</p>
+          <p style="margin: 4px 0 0 0;">Web: <a href="${escapeHtml(brand.website)}" style="color: #1575f7;">${escapeHtml(brand.website)}</a></p>
+        </div>
+      `;
+
+      return {
+        subject,
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
+            ${headerHtml}
+            <div style="padding: 24px; color: #1e293b; line-height: 1.6;">
+              ${bodyHtml}
+            </div>
+            ${footerHtml}
+          </div>
+        `,
+      };
+    }
+
+    return this.renderTemplate(templateName, {
+      ...data,
+      brandName: brand.name,
+      brandTagline: brand.tagline,
+      brandWebsite: brand.website,
+      brandAddress: brand.address,
+      crmUrl: brand.crmUrl,
+    });
+  }
+
   static renderTemplate(templateName: string, data: Record<string, any>): { subject: string; html: string } {
-    const brandName = 'CodesSeven Technologies';
-    const brandTagline = 'We Engineer Scalable Software, Cloud & AI Systems.';
+    const brandName = data.brandName || 'CodesSeven Technologies';
+    const brandTagline = data.brandTagline || 'We Engineer Scalable Software, Cloud & AI Systems.';
+    const brandWebsite = data.brandWebsite || 'https://codesseven.com';
+    const brandAddress = data.brandAddress || 'Pune, India';
+    const crmUrl = data.crmUrl || 'https://crm.codesseven.com';
+
     const headerHtml = `
       <div style="background-color: #0f172a; padding: 24px; text-align: center; border-radius: 8px 8px 0 0;">
         <h1 style="color: #ffffff; margin: 0; font-family: 'Segoe UI', Tahoma, sans-serif; font-size: 24px;">${brandName}</h1>
@@ -188,21 +340,21 @@ export class EmailService {
     `;
     const footerHtml = `
       <div style="background-color: #f1f5f9; padding: 20px; text-align: center; font-size: 12px; color: #64748b; border-radius: 0 0 8px 8px; margin-top: 24px;">
-        <p style="margin: 0;"><strong>CodesSeven Technologies</strong> • Pune, India</p>
-        <p style="margin: 4px 0 0 0;">Web: <a href="https://codesseven.com" style="color: #1575f7;">codesseven.com</a> | CRM Portal: <a href="https://crm.codesseven.com" style="color: #1575f7;">crm.codesseven.com</a></p>
+        <p style="margin: 0;"><strong>${brandName}</strong> • ${brandAddress}</p>
+        <p style="margin: 4px 0 0 0;">Web: <a href="${brandWebsite}" style="color: #1575f7;">${brandWebsite}</a> | CRM Portal: <a href="${crmUrl}" style="color: #1575f7;">${crmUrl}</a></p>
       </div>
     `;
 
     switch (templateName) {
       case 'INTRODUCTION':
         return {
-          subject: `Introduction to CodesSeven Technologies - Software & Cloud Engineering`,
+          subject: `Introduction to ${brandName} - Software & Cloud Engineering`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
               ${headerHtml}
               <div style="padding: 24px; color: #1e293b; line-height: 1.6;">
                 <p>Dear <strong>${data.contactPerson || 'Partner'}</strong>,</p>
-                <p>Greetings from CodesSeven Technologies!</p>
+                <p>Greetings from ${brandName}!</p>
                 <p>We build robust, cloud-native web applications, mobile apps, ERPs, and custom enterprise systems tailored to accelerate business operations.</p>
                 <p>We would love to discuss your technology requirements for <strong>${data.companyName || 'your organization'}</strong>.</p>
                 <p style="margin-top: 20px;">Best regards,<br/><strong>${data.senderName || 'CodesSeven Team'}</strong></p>
@@ -214,13 +366,13 @@ export class EmailService {
 
       case 'PROPOSAL':
         return {
-          subject: `Proposal: ${data.projectTitle} - CodesSeven Technologies (${data.proposalId})`,
+          subject: `Proposal: ${data.projectTitle} - ${brandName} (${data.proposalId})`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
               ${headerHtml}
               <div style="padding: 24px; color: #1e293b; line-height: 1.6;">
                 <p>Dear <strong>${data.contactPerson}</strong>,</p>
-                <p>Thank you for considering CodesSeven Technologies. We have finalized the project proposal for <strong>${data.projectTitle}</strong>.</p>
+                <p>Thank you for considering ${brandName}. We have finalized the project proposal for <strong>${data.projectTitle}</strong>.</p>
                 <div style="background-color: #f8fafc; border-left: 4px solid #1575f7; padding: 12px 16px; margin: 16px 0;">
                   <p style="margin: 0;"><strong>Proposal Reference:</strong> ${data.proposalId}</p>
                   <p style="margin: 4px 0 0 0;"><strong>Proposed Investment:</strong> ₹${Number(data.totalAmount).toLocaleString('en-IN')}</p>
@@ -236,7 +388,7 @@ export class EmailService {
 
       case 'QUOTATION':
         return {
-          subject: `Quotation: ${data.quotationId} from CodesSeven Technologies`,
+          subject: `Quotation: ${data.quotationId} from ${brandName}`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
               ${headerHtml}
@@ -258,13 +410,13 @@ export class EmailService {
 
       case 'INVOICE':
         return {
-          subject: `Tax Invoice: ${data.invoiceId} from CodesSeven Technologies`,
+          subject: `Tax Invoice: ${data.invoiceId} from ${brandName}`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
               ${headerHtml}
               <div style="padding: 24px; color: #1e293b; line-height: 1.6;">
                 <p>Dear <strong>${data.contactPerson}</strong>,</p>
-                <p>Please find attached Tax Invoice <strong>${data.invoiceId}</strong> for services rendered by CodesSeven Technologies.</p>
+                <p>Please find attached Tax Invoice <strong>${data.invoiceId}</strong> for services rendered by ${brandName}.</p>
                 <div style="background-color: #f8fafc; border-left: 4px solid #1575f7; padding: 12px 16px; margin: 16px 0;">
                   <p style="margin: 0;"><strong>Invoice Number:</strong> ${data.invoiceId}</p>
                   <p style="margin: 4px 0 0 0;"><strong>Total Amount:</strong> ₹${Number(data.totalAmount).toLocaleString('en-IN')}</p>
@@ -272,16 +424,17 @@ export class EmailService {
                   <p style="margin: 4px 0 0 0;"><strong>Balance Due:</strong> ₹${Number(data.balanceAmount).toLocaleString('en-IN')}</p>
                 </div>
                 <p>Payment can be made via Direct Bank Transfer (NEFT/RTGS/IMPS) or UPI as detailed in the invoice.</p>
-                <p style="margin-top: 20px;">Thank you for your business,<br/><strong>CodesSeven Finance & Accounts</strong></p>
+                <p style="margin-top: 20px;">Thank you for your business,<br/><strong>${brandName} Finance & Accounts</strong></p>
               </div>
               ${footerHtml}
             </div>
           `,
         };
 
+      case 'INVOICE_REMINDER':
       case 'PAYMENT_REMINDER':
         return {
-          subject: `Payment Reminder: Invoice ${data.invoiceId} - CodesSeven Technologies`,
+          subject: `Payment Reminder: Invoice ${data.invoiceId} - ${brandName}`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
               ${headerHtml}
@@ -290,7 +443,7 @@ export class EmailService {
                 <p>This is a gentle reminder that payment for Invoice <strong>${data.invoiceId}</strong> is due on <strong>${data.dueDate}</strong>.</p>
                 <p><strong>Outstanding Balance:</strong> ₹${Number(data.balanceAmount).toLocaleString('en-IN')}</p>
                 <p>If you have already processed this transaction, please share the transaction reference / UTR number for verification.</p>
-                <p style="margin-top: 20px;">Regards,<br/><strong>Accounts Team - CodesSeven Technologies</strong></p>
+                <p style="margin-top: 20px;">Regards,<br/><strong>Accounts Team - ${brandName}</strong></p>
               </div>
               ${footerHtml}
             </div>
@@ -330,7 +483,7 @@ export class EmailService {
 
       default:
         return {
-          subject: data.subject || 'Communication from CodesSeven Technologies',
+          subject: data.subject || `Communication from ${brandName}`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
               ${headerHtml}

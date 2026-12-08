@@ -1,9 +1,12 @@
 import { Request, Response } from 'express';
+import { ClientStatus, Role } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { AuthService } from '../services/authService';
+import { ClientRbacService } from '../services/clientRbacService';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
-import { logAudit } from '../middleware/auditMiddleware';
+import { extractClientIp, logAudit } from '../middleware/auditMiddleware';
 import { EmailService } from '../services/emailService';
+import { decryptSecret, hashBackupCode, verifyTotpToken } from '../utils/cryptoUtil';
 import crypto from 'crypto';
 
 export class AuthController {
@@ -15,8 +18,10 @@ export class AuthController {
         return;
       }
 
-      const user = await prisma.user.findUnique({
-        where: { email: email.toLowerCase().trim() },
+      const normalizedEmail = String(email).toLowerCase().trim();
+
+      const user = await prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
         include: {
           employeeProfile: true,
           clientProfile: true,
@@ -24,15 +29,28 @@ export class AuthController {
       });
 
       if (!user) {
-        await logAudit(req as AuthenticatedRequest, 'LOGIN_FAILED', 'AUTH', undefined, null, { email, reason: 'User not found' });
+        await logAudit(req as AuthenticatedRequest, 'LOGIN_FAILED', 'AUTH', undefined, null, { email: normalizedEmail, reason: 'User not found' });
         res.status(401).json({ success: false, message: 'Invalid email or password' });
         return;
       }
 
       if (!user.isActive) {
-        await logAudit(req as AuthenticatedRequest, 'LOGIN_BLOCKED', 'AUTH', user.id, null, { email, reason: 'Account deactivated' });
+        await logAudit(req as AuthenticatedRequest, 'LOGIN_BLOCKED', 'AUTH', user.id, null, { email: normalizedEmail, reason: 'Account deactivated' });
         res.status(403).json({ success: false, message: 'Your account has been deactivated. Please contact your Administrator.' });
         return;
+      }
+
+      if (user.role === Role.CLIENT) {
+        if (!user.clientProfile) {
+          await logAudit(req as AuthenticatedRequest, 'LOGIN_BLOCKED', 'AUTH', user.id, null, { email: normalizedEmail, reason: 'Unlinked client profile' });
+          res.status(403).json({ success: false, message: 'No active client profile is linked to this portal account. Please contact your Administrator.' });
+          return;
+        }
+        if (user.clientProfile.status === ClientStatus.INACTIVE) {
+          await logAudit(req as AuthenticatedRequest, 'LOGIN_BLOCKED', 'AUTH', user.id, null, { email: normalizedEmail, reason: 'Client account inactive' });
+          res.status(403).json({ success: false, message: 'Your client account is currently inactive. Please contact your Administrator.' });
+          return;
+        }
       }
 
       const isMatch = await AuthService.verifyPassword(password, user.passwordHash);
@@ -42,7 +60,36 @@ export class AuthController {
         return;
       }
 
-      const { accessToken, refreshToken } = await AuthService.createSession(user);
+      // Enforce 2FA verification when enabled for the user
+      if (user.twoFactorEnabled && user.twoFactorSecret) {
+        const otpCode = String(req.body.otpCode || '').trim();
+        if (!otpCode) {
+          const tempToken = AuthService.generate2faChallengeToken(user.id);
+          res.json({
+            success: true,
+            requiresTwoFactor: true,
+            tempToken,
+            twoFactorMethod: user.twoFactorMethod || 'TOTP',
+            message: 'Two-factor authentication code required.',
+          });
+          return;
+        }
+
+        const verified = await AuthController.verifyUser2faCode(user, otpCode);
+        if (!verified) {
+          await logAudit(req as AuthenticatedRequest, 'LOGIN_FAILED', 'AUTH', user.id, null, {
+            email: user.email,
+            reason: 'Invalid 2FA verification code',
+          });
+          res.status(401).json({ success: false, message: 'Invalid two-factor authentication code.' });
+          return;
+        }
+      }
+
+      const { accessToken, refreshToken } = await AuthService.createSession(user, {
+        ipAddress: extractClientIp(req),
+        userAgent: String(req.headers['user-agent'] || 'Unknown'),
+      });
 
       // Audit log login
       await logAudit(req as AuthenticatedRequest, 'LOGIN', 'USER', user.id, null, { email: user.email, role: user.role });
@@ -73,6 +120,102 @@ export class AuthController {
     }
   }
 
+  private static async verifyUser2faCode(user: any, code: string): Promise<boolean> {
+    const clean = String(code || '').trim();
+    if (!clean) return false;
+    const plainSecret = decryptSecret(user.twoFactorSecret);
+    if (plainSecret && verifyTotpToken(plainSecret, clean)) {
+      return true;
+    }
+
+    // Check one-time backup recovery codes
+    if (user.twoFactorBackupCodes) {
+      try {
+        const hashedCodes: string[] = JSON.parse(user.twoFactorBackupCodes);
+        const candidateHash = hashBackupCode(clean);
+        const idx = hashedCodes.indexOf(candidateHash);
+        if (idx !== -1) {
+          hashedCodes.splice(idx, 1);
+          await prisma.user.update({
+            where: { id: user.id },
+            data: { twoFactorBackupCodes: JSON.stringify(hashedCodes) },
+          });
+          return true;
+        }
+      } catch {
+        // ignore malformed backup codes
+      }
+    }
+
+    return false;
+  }
+
+  static async verifyTwoFactorLogin(req: Request, res: Response): Promise<void> {
+    try {
+      const { tempToken, otpCode } = req.body;
+      if (!tempToken || !otpCode) {
+        res.status(400).json({ success: false, message: 'Challenge token and 2FA code are required.' });
+        return;
+      }
+
+      const { userId } = AuthService.verify2faChallengeToken(String(tempToken));
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { employeeProfile: true, clientProfile: true },
+      });
+
+      if (!user || !user.isActive || !user.twoFactorEnabled) {
+        res.status(401).json({ success: false, message: 'Two-factor verification is not active for this user.' });
+        return;
+      }
+
+      const ok = await AuthController.verifyUser2faCode(user, String(otpCode));
+      if (!ok) {
+        await logAudit(req as AuthenticatedRequest, 'LOGIN_FAILED', 'AUTH', user.id, null, {
+          email: user.email,
+          reason: 'Invalid 2FA verification code',
+        });
+        res.status(401).json({ success: false, message: 'Invalid verification or backup code.' });
+        return;
+      }
+
+      const { accessToken, refreshToken } = await AuthService.createSession(user, {
+        ipAddress: extractClientIp(req),
+        userAgent: String(req.headers['user-agent'] || 'Unknown'),
+      });
+
+      await logAudit(req as AuthenticatedRequest, 'LOGIN', 'USER', user.id, null, {
+        email: user.email,
+        role: user.role,
+        twoFactorVerified: true,
+      });
+
+      res.json({
+        success: true,
+        message: 'Two-factor authentication verified',
+        data: {
+          accessToken,
+          refreshToken,
+          user: {
+            id: user.id,
+            employeeId: user.employeeId,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            phone: user.phone,
+            avatarUrl: user.avatarUrl,
+            twoFactorEnabled: user.twoFactorEnabled,
+            department: user.employeeProfile?.department || null,
+            designation: user.employeeProfile?.designation || null,
+            clientId: user.clientProfile?.id || null,
+          },
+        },
+      });
+    } catch (error: any) {
+      res.status(401).json({ success: false, message: error?.message || '2FA verification failed' });
+    }
+  }
+
   static async refreshToken(req: Request, res: Response): Promise<void> {
     try {
       const { refreshToken } = req.body;
@@ -81,7 +224,10 @@ export class AuthController {
         return;
       }
 
-      const tokens = await AuthService.rotateRefreshToken(refreshToken);
+      const tokens = await AuthService.rotateRefreshToken(refreshToken, {
+        ipAddress: extractClientIp(req),
+        userAgent: String(req.headers['user-agent'] || 'Unknown'),
+      });
       res.json({
         success: true,
         message: 'Tokens rotated successfully',
@@ -158,8 +304,28 @@ export class AuthController {
         return;
       }
 
+      if (user.role === Role.CLIENT) {
+        const canChangePwd = await ClientRbacService.hasClientPermission(
+          user.id,
+          user.role,
+          'PORTAL_PROFILE',
+          'changePassword'
+        );
+        if (!canChangePwd) {
+          res.status(403).json({
+            success: false,
+            message: 'Forbidden: Password changes are currently disabled for your Client Portal account.',
+          });
+          return;
+        }
+      }
+
       const isMatch = await AuthService.verifyPassword(oldPassword, user.passwordHash);
       if (!isMatch) {
+        await logAudit(req, 'CHANGE_PASSWORD_FAILED', 'USER', user.id, null, {
+          email: user.email,
+          reason: 'Current password mismatch',
+        });
         res.status(400).json({ success: false, message: 'Current password does not match' });
         return;
       }
@@ -168,6 +334,11 @@ export class AuthController {
       await prisma.user.update({
         where: { id: user.id },
         data: { passwordHash: newHash },
+      });
+
+      await logAudit(req, 'CHANGE_PASSWORD', 'USER', user.id, null, {
+        email: user.email,
+        status: 'SUCCESS',
       });
 
       res.json({ success: true, message: 'Password changed successfully' });
@@ -191,11 +362,19 @@ export class AuthController {
         message: 'If that email is registered, a password reset link has been sent.',
       };
 
-      const user = await prisma.user.findUnique({
-        where: { email: email.toLowerCase().trim() },
+      const normalizedEmail = String(email).toLowerCase().trim();
+
+      const user = await prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+        include: { clientProfile: true },
       });
 
-      if (!user || !user.isActive) {
+      if (
+        !user ||
+        !user.isActive ||
+        (user.role === Role.CLIENT &&
+          (!user.clientProfile || user.clientProfile.status === ClientStatus.INACTIVE))
+      ) {
         res.json(genericSuccess);
         return;
       }

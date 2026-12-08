@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   X,
   Phone,
@@ -38,12 +39,17 @@ export interface ClientRecord {
   id: string;
   clientId: string;
   companyName: string;
+  clientType?: string;
+  industryName?: string | null;
   contactPerson: string;
+  designation?: string | null;
   phone: string;
   whatsappNumber?: string | null;
+  alternatePhone?: string | null;
   email: string;
   website?: string | null;
   billingAddress?: string | null;
+  shippingAddress?: string | null;
   city?: string | null;
   state?: string | null;
   country?: string;
@@ -51,8 +57,13 @@ export interface ClientRecord {
   gstin?: string | null;
   panNumber?: string | null;
   currency?: string;
+  paymentTerms?: string | null;
+  creditLimit?: number | null;
+  preferredPaymentMode?: string | null;
   status: string;
   notes?: string | null;
+  assignedToId?: string | null;
+  assignedTo?: { id: string; name: string; employeeId?: string } | null;
   createdAt?: string;
   user?: {
     id: string;
@@ -294,6 +305,18 @@ export const ViewClientModal: React.FC<{
                   </div>
 
                   <div>
+                    <span className="text-[11px] text-slate-400 font-semibold block">Client Type &amp; Industry</span>
+                    <span className="font-semibold text-slate-800">
+                      {d.clientType || 'B2B'}{d.industryName ? ` • ${d.industryName}` : ''}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[11px] text-slate-400 font-semibold block">Designation</span>
+                    <span className="font-semibold text-slate-800">{d.designation || '—'}</span>
+                  </div>
+
+                  <div>
                     <span className="text-[11px] text-slate-400 font-semibold block">GSTIN (Tax ID)</span>
                     <span className="font-mono font-bold text-slate-800">{d.gstin || 'Unregistered'}</span>
                   </div>
@@ -304,15 +327,32 @@ export const ViewClientModal: React.FC<{
                   </div>
 
                   <div>
-                    <span className="text-[11px] text-slate-400 font-semibold block">Billing City & State</span>
+                    <span className="text-[11px] text-slate-400 font-semibold block">Billing City &amp; PIN</span>
                     <span className="font-semibold text-slate-800">
-                      {d.city || 'Pune'}, {d.state || 'Maharashtra'}
+                      {d.city || 'Pune'}, {d.state || 'Maharashtra'}{d.postalCode ? ` - ${d.postalCode}` : ''}
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-[11px] text-slate-400 font-semibold block">WhatsApp Number</span>
-                    <span className="font-mono text-slate-800">{d.whatsappNumber || d.phone || '—'}</span>
+                    <span className="text-[11px] text-slate-400 font-semibold block">WhatsApp / Alt Phone</span>
+                    <span className="font-mono text-slate-800">
+                      {d.whatsappNumber || d.phone || '—'}
+                      {d.alternatePhone ? ` / ${d.alternatePhone}` : ''}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[11px] text-slate-400 font-semibold block">Commercial Terms</span>
+                    <span className="font-semibold text-slate-800">
+                      {d.paymentTerms || '15 Days'}
+                      {d.preferredPaymentMode ? ` (${d.preferredPaymentMode})` : ''}
+                      {d.creditLimit ? ` · Limit ₹${Number(d.creditLimit).toLocaleString('en-IN')}` : ''}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[11px] text-slate-400 font-semibold block">Account Manager</span>
+                    <span className="font-semibold text-slate-800">{d.assignedTo?.name || 'Unassigned'}</span>
                   </div>
 
                   <div>
@@ -332,9 +372,15 @@ export const ViewClientModal: React.FC<{
                     )}
                   </div>
 
-                  <div className="sm:col-span-2 md:col-span-3">
-                    <span className="text-[11px] text-slate-400 font-semibold block">Registered Billing Address</span>
-                    <span className="font-medium text-slate-800">{d.billingAddress || 'No billing address provided'}</span>
+                  <div className="sm:col-span-2 md:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <span className="text-[11px] text-slate-400 font-semibold block">Registered Billing Address</span>
+                      <span className="font-medium text-slate-800">{d.billingAddress || 'No billing address provided'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-400 font-semibold block">Shipping Address</span>
+                      <span className="font-medium text-slate-800">{d.shippingAddress || d.billingAddress || 'Same as billing'}</span>
+                    </div>
                   </div>
 
                   {d.notes && (
@@ -514,6 +560,37 @@ export const ViewClientModal: React.FC<{
                   </div>
                 )}
               </div>
+
+              <div>
+                <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider pb-2 border-b border-slate-100">
+                  Client Activity &amp; Modification History ({d.activities?.length || 0})
+                </h4>
+                {(!d.activities || d.activities.length === 0) ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">No activity records logged yet.</p>
+                ) : (
+                  <div className="space-y-2 mt-2">
+                    {d.activities.map((act: any) => (
+                      <div key={act.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="font-mono font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
+                            {act.type}
+                          </span>
+                          <span className="text-slate-400 font-mono">
+                            {new Date(act.createdAt).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <p className="text-xs font-semibold text-slate-800">{act.summary}</p>
+                        {act.details && <p className="text-[11px] text-slate-500">{act.details}</p>}
+                        {act.user && (
+                          <p className="text-[10px] text-slate-400">
+                            By: <strong>{act.user.name}</strong> ({act.user.role?.replace('_', ' ')})
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -549,7 +626,7 @@ export const ViewClientModal: React.FC<{
 };
 
 // ─── Edit Client Modal ────────────────────────────────────────────────────────
-const CLIENT_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED'];
+const CLIENT_STATUSES = ['ACTIVE', 'INACTIVE', 'ON_HOLD', 'ONBOARDING', 'PROJECT_ONGOING', 'COMPLETED'];
 
 export const EditClientModal: React.FC<{
   client: ClientRecord;
@@ -557,23 +634,49 @@ export const EditClientModal: React.FC<{
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }> = ({ client, onClose, onSuccess, onError }) => {
+  const { isSuperAdmin, isAdmin, isSalesManager } = useAuth();
+  const canReassign = isSuperAdmin || isAdmin || isSalesManager;
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [industries, setIndustries] = useState<any[]>([]);
+
   const [form, setForm] = useState({
     companyName: client.companyName || '',
+    clientType: client.clientType || 'B2B',
+    industryName: client.industryName || '',
     contactPerson: client.contactPerson || '',
+    designation: client.designation || '',
     phone: client.phone || '',
     whatsappNumber: client.whatsappNumber || '',
+    alternatePhone: client.alternatePhone || '',
     email: client.email || '',
     website: client.website || '',
     billingAddress: client.billingAddress || '',
+    shippingAddress: client.shippingAddress || '',
     city: client.city || 'Pune',
     state: client.state || 'Maharashtra',
+    postalCode: client.postalCode || '',
+    country: client.country || 'India',
     gstin: client.gstin || '',
     panNumber: client.panNumber || '',
+    paymentTerms: client.paymentTerms || '15 Days',
+    creditLimit: client.creditLimit !== undefined && client.creditLimit !== null ? String(client.creditLimit) : '',
+    preferredPaymentMode: client.preferredPaymentMode || '',
+    assignedToId: client.assignedToId || client.assignedTo?.id || '',
     status: client.status || 'ACTIVE',
     notes: client.notes || '',
   });
   const [saving, setSaving] = useState(false);
   const [phoneError, setPhoneError] = useState('');
+  const [isCustomClientType, setIsCustomClientType] = useState(
+    Boolean(client.clientType && !['B2B', 'B2C', 'Corporate'].includes(client.clientType))
+  );
+
+  useEffect(() => {
+    api.get('/catalog/industries').then((res) => setIndustries(res.data.data || [])).catch(() => {});
+    if (canReassign) {
+      api.get('/users/employees?status=true').then((res) => setEmployees(res.data.data || [])).catch(() => {});
+    }
+  }, [canReassign]);
 
   const handleChange = (field: string, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -609,7 +712,15 @@ export const EditClientModal: React.FC<{
 
     setSaving(true);
     try {
-      await api.put(`/clients/${client.id}`, form);
+      const payload: any = {
+        ...form,
+        gstin: form.gstin.trim().toUpperCase() || null,
+        creditLimit: form.creditLimit ? Number(form.creditLimit) : 0,
+      };
+      if (!canReassign) {
+        delete payload.assignedToId;
+      }
+      await api.put(`/clients/${client.id}`, payload);
       onSuccess(`Client ${client.clientId} (${form.companyName}) updated successfully`);
       onClose();
     } catch (err: any) {
@@ -660,7 +771,7 @@ export const EditClientModal: React.FC<{
               Corporate & Contact Information
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="sm:col-span-2">
+              <div>
                 <label className={labelCls}>Company / Organization Name *</label>
                 <input
                   type="text"
@@ -672,6 +783,63 @@ export const EditClientModal: React.FC<{
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={labelCls}>Client Type</label>
+                  {isCustomClientType ? (
+                    <div className="relative">
+                      <input
+                        type="text"
+                        required
+                        value={form.clientType}
+                        onChange={(e) => handleChange('clientType', e.target.value)}
+                        placeholder="Custom client type..."
+                        className={`${inputCls} pr-7`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomClientType(false);
+                          handleChange('clientType', 'B2B');
+                        }}
+                        title="Back to preset options"
+                        aria-label="Back to preset options"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={form.clientType}
+                      onChange={(e) => {
+                        if (e.target.value === '__CUSTOM__') {
+                          setIsCustomClientType(true);
+                          handleChange('clientType', '');
+                        } else {
+                          handleChange('clientType', e.target.value);
+                        }
+                      }}
+                      className={selectCls}
+                    >
+                      <option value="B2B">B2B</option>
+                      <option value="B2C">B2C</option>
+                      <option value="Corporate">Corporate</option>
+                      <option value="__CUSTOM__">Other (Manual)</option>
+                    </select>
+                  )}
+                </div>
+                <div>
+                  <label className={labelCls}>Industry</label>
+                  <select value={form.industryName} onChange={(e) => handleChange('industryName', e.target.value)} className={inputCls}>
+                    <option value="">Select...</option>
+                    {industries.map((ind) => (
+                      <option key={ind.id} value={ind.name}>{ind.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label className={labelCls}>Contact Representative *</label>
                 <input
@@ -681,6 +849,17 @@ export const EditClientModal: React.FC<{
                   onChange={(e) => handleChange('contactPerson', e.target.value)}
                   className={inputCls}
                   placeholder="e.g. Shashank Paranjape"
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Designation</label>
+                <input
+                  type="text"
+                  value={form.designation}
+                  onChange={(e) => handleChange('designation', e.target.value)}
+                  className={inputCls}
+                  placeholder="e.g. Director"
                 />
               </div>
 
@@ -720,6 +899,17 @@ export const EditClientModal: React.FC<{
                 />
               </div>
 
+              <div>
+                <label className={labelCls}>Alternate Phone</label>
+                <input
+                  type="text"
+                  value={form.alternatePhone}
+                  onChange={(e) => handleChange('alternatePhone', e.target.value)}
+                  className={inputCls}
+                  placeholder="Alternate contact"
+                />
+              </div>
+
               <div className="sm:col-span-2">
                 <label className={labelCls}>Official Website</label>
                 <input
@@ -740,12 +930,13 @@ export const EditClientModal: React.FC<{
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className={labelCls}>GSTIN (Tax ID)</label>
+                <label className={labelCls}>GSTIN (15-Char Tax ID)</label>
                 <input
                   type="text"
+                  maxLength={15}
                   value={form.gstin}
-                  onChange={(e) => handleChange('gstin', e.target.value)}
-                  className={inputCls}
+                  onChange={(e) => handleChange('gstin', e.target.value.toUpperCase())}
+                  className={`${inputCls} font-mono uppercase`}
                   placeholder="e.g. 27AAAAA0000A1Z5"
                 />
               </div>
@@ -755,8 +946,8 @@ export const EditClientModal: React.FC<{
                 <input
                   type="text"
                   value={form.panNumber}
-                  onChange={(e) => handleChange('panNumber', e.target.value)}
-                  className={inputCls}
+                  onChange={(e) => handleChange('panNumber', e.target.value.toUpperCase())}
+                  className={`${inputCls} font-mono uppercase`}
                   placeholder="e.g. ABCDE1234F"
                 />
               </div>
@@ -772,27 +963,100 @@ export const EditClientModal: React.FC<{
                 />
               </div>
 
-              <div>
-                <label className={labelCls}>State</label>
-                <input
-                  type="text"
-                  value={form.state}
-                  onChange={(e) => handleChange('state', e.target.value)}
-                  className={inputCls}
-                  placeholder="e.g. Maharashtra"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={labelCls}>State</label>
+                  <input
+                    type="text"
+                    value={form.state}
+                    onChange={(e) => handleChange('state', e.target.value)}
+                    className={inputCls}
+                    placeholder="Maharashtra"
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>PIN Code</label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={form.postalCode}
+                    onChange={(e) => handleChange('postalCode', e.target.value)}
+                    className={`${inputCls} font-mono`}
+                    placeholder="411038"
+                  />
+                </div>
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className={labelCls}>Registered Billing Address</label>
                 <input
                   type="text"
                   value={form.billingAddress}
                   onChange={(e) => handleChange('billingAddress', e.target.value)}
                   className={inputCls}
-                  placeholder="Street address, Office no, Industrial area"
+                  placeholder="Street address, Office no"
                 />
               </div>
+
+              <div>
+                <label className={labelCls}>Shipping Address</label>
+                <input
+                  type="text"
+                  value={form.shippingAddress}
+                  onChange={(e) => handleChange('shippingAddress', e.target.value)}
+                  className={inputCls}
+                  placeholder="Delivery address"
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Payment Terms</label>
+                <select value={form.paymentTerms} onChange={(e) => handleChange('paymentTerms', e.target.value)} className={inputCls}>
+                  <option value="Immediate">Immediate</option>
+                  <option value="7 Days">7 Days</option>
+                  <option value="15 Days">15 Days</option>
+                  <option value="30 Days">30 Days</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={labelCls}>Credit Limit (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.creditLimit}
+                    onChange={(e) => handleChange('creditLimit', e.target.value)}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Preferred Mode</label>
+                  <select value={form.preferredPaymentMode} onChange={(e) => handleChange('preferredPaymentMode', e.target.value)} className={inputCls}>
+                    <option value="">Any</option>
+                    <option value="UPI">UPI</option>
+                    <option value="NEFT">NEFT</option>
+                    <option value="RTGS">RTGS</option>
+                    <option value="IMPS">IMPS</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Cash">Cash</option>
+                  </select>
+                </div>
+              </div>
+
+              {canReassign && (
+                <div>
+                  <label className={labelCls}>Account Manager</label>
+                  <select value={form.assignedToId} onChange={(e) => handleChange('assignedToId', e.target.value)} className={selectCls}>
+                    <option value="">Unassigned</option>
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} ({emp.employeeId || emp.role?.replace('_', ' ')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className={labelCls}>Account Status</label>
@@ -803,7 +1067,7 @@ export const EditClientModal: React.FC<{
                 >
                   {CLIENT_STATUSES.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {s.replace('_', ' ')}
                     </option>
                   ))}
                 </select>

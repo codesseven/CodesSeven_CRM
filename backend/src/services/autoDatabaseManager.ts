@@ -1,10 +1,23 @@
 import { prisma } from '../config/prisma';
 import { BackupService } from './backupService';
+import { SettingsService } from './settingsService';
+import { RbacService } from './rbacService';
+import { ClientRbacService } from './clientRbacService';
 import { runRealDataSeed } from '../seed/seedRealData';
 import { runRemainingModulesSeed } from '../seed/seedRemainingModules';
 import { execSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+
+export const SYSTEM_INDUSTRIES = [
+  'Hotel', 'Resort', 'Restaurant', 'Cafe', 'School', 'College', 'University',
+  'Coaching Institute', 'Hospital', 'Clinic', 'Medical Store', 'Pharmacy',
+  'Diagnostic Lab', 'Architecture', 'Interior Design', 'Construction', 'Real Estate',
+  'Manufacturing', 'Retail', 'Wholesale', 'IT', 'Software', 'Digital Marketing',
+  'Finance', 'Banking', 'Insurance', 'Travel', 'Tourism', 'Transport', 'Logistics',
+  'Agriculture', 'Dairy', 'Food Processing', 'Salon', 'Spa', 'Gym', 'Automobile',
+  'NGO', 'Government', 'Event Management', 'Security Services', 'Professional Services', 'Other'
+];
 
 export class AutoDatabaseManager {
   private static backupIntervalTimer: NodeJS.Timeout | null = null;
@@ -35,11 +48,19 @@ export class AutoDatabaseManager {
     // 3. Auto-seed if database is empty
     await this.ensureInitialData();
 
+    // 3b. Ensure 43+ master industry categories exist without duplicates
+    await this.ensureSystemIndustries();
+
     // 4. Synchronize atomic sequence trackers
     await this.syncAllSequences();
 
-    // 5. Schedule automated daily database backups
-    this.startAutoBackupScheduler();
+    // 4b. Ensure default SystemSettings & RBAC policies exist in PostgreSQL
+    await SettingsService.ensureDefaultSettings();
+    await RbacService.ensureDefaultPolicies();
+    await ClientRbacService.ensureDefaultClientPolicies();
+
+    // 5. Schedule automated daily & weekly database backups
+    await this.startAutoBackupScheduler();
 
     this.isInitialized = true;
     console.log('🛡️  CodesSeven Auto-Database Supervisor: ACTIVE & HEALTHY\n');
@@ -110,6 +131,43 @@ export class AutoDatabaseManager {
       }
     } catch (err: any) {
       console.error('[AutoDB] Error during auto-seed verification:', err);
+    }
+  }
+
+  /**
+   * Ensure the master 43+ industry categories (plus any active lead industries) exist in PostgreSQL.
+   */
+  static async ensureSystemIndustries(): Promise<void> {
+    try {
+      const existingCount = await prisma.industry.count();
+      if (existingCount > 0) return;
+
+      const leadIndustries = await prisma.lead.findMany({
+        where: { industryName: { not: null } },
+        select: { industryName: true },
+        distinct: ['industryName'],
+      });
+
+      const allNames = new Set<string>(SYSTEM_INDUSTRIES);
+      for (const l of leadIndustries) {
+        const trimmed = l.industryName?.trim();
+        if (trimmed) allNames.add(trimmed);
+      }
+
+      for (const name of allNames) {
+        await prisma.industry.upsert({
+          where: { name },
+          update: {},
+          create: {
+            name,
+            code: name.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8),
+            isSystem: SYSTEM_INDUSTRIES.includes(name),
+          },
+        });
+      }
+      console.log(`[AutoDB] ✅ Seeded ${allNames.size} Industry categories into PostgreSQL.`);
+    } catch (err: any) {
+      console.warn('[AutoDB] Warning seeding industries:', err.message);
     }
   }
 
@@ -230,51 +288,69 @@ export class AutoDatabaseManager {
   }
 
   /**
-   * Automated Daily Backup Scheduler:
-   * Takes a baseline snapshot immediately if none exists,
-   * then auto-schedules snapshot creation every 24 hours.
-   * Auto-prunes snapshots older than 30 days.
+   * Automated Daily & Weekly Backup Scheduler:
+   * Checks every minute against persisted BACKUP_DAILY_* and BACKUP_WEEKLY_* settings,
+   * creates a baseline snapshot if none exists, and prunes expired backups per retention policy.
    */
-  static startAutoBackupScheduler(): void {
+  private static lastDailyRunDate: string | null = null;
+  private static lastWeeklyRunDate: string | null = null;
+
+  static async startAutoBackupScheduler(): Promise<void> {
     if (this.backupIntervalTimer) return;
 
-    const runBackupRoutine = async () => {
+    const runRoutine = async (backupType: 'DAILY_AUTO' | 'WEEKLY_AUTO') => {
       try {
-        console.log('[AutoDB] 💾 Running automated database backup...');
-        const backupResult = await BackupService.createBackup();
-        console.log(`[AutoDB] ✅ Automated backup created: ${backupResult.filename} (${(backupResult.sizeBytes / 1024).toFixed(1)} KB)`);
+        console.log(`[AutoDB] 💾 Running automated ${backupType} database backup...`);
+        const backupResult = await BackupService.createBackup({ backupType });
+        console.log(
+          `[AutoDB] ✅ Automated backup created: ${backupResult.filename} (${(backupResult.sizeBytes / 1024).toFixed(1)} KB, status: ${backupResult.verificationStatus})`
+        );
 
-        // Prune backups older than 30 days
-        const backupDir = path.resolve(__dirname, '../../backups');
-        if (fs.existsSync(backupDir)) {
-          const files = fs.readdirSync(backupDir);
-          const now = Date.now();
-          const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-
-          for (const f of files) {
-            const filePath = path.join(backupDir, f);
-            const stats = fs.statSync(filePath);
-            if (now - stats.mtimeMs > thirtyDaysMs) {
-              fs.unlinkSync(filePath);
-              console.log(`[AutoDB] 🗑️ Pruned expired backup: ${f}`);
-            }
-          }
-        }
+        const cfg = await SettingsService.getBackupConfig();
+        await BackupService.pruneExpiredBackups(cfg.retentionDays, cfg.maxCount);
       } catch (err: any) {
-        console.error('[AutoDB] ❌ Automated backup failed:', err.message);
+        console.error(`[AutoDB] ❌ Automated ${backupType} backup failed:`, err.message);
       }
     };
 
-    // Baseline check: create one snapshot immediately if none exists
-    const existingBackups = BackupService.listBackups();
+    // Baseline check: create one verified snapshot if none exists
+    const existingBackups = await BackupService.listBackups();
     if (existingBackups.length === 0) {
-      runBackupRoutine();
+      await runRoutine('DAILY_AUTO');
     }
 
-    // Schedule every 24 hours (86,400,000 milliseconds)
-    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
-    this.backupIntervalTimer = setInterval(runBackupRoutine, TWENTY_FOUR_HOURS);
-    console.log('[AutoDB] ⏰ Automated 24-hour backup schedule initialized.');
+    const checkSchedule = async () => {
+      try {
+        const cfg = await SettingsService.getBackupConfig();
+        const now = new Date();
+        const todayKey = now.toISOString().slice(0, 10);
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const dayOfWeek = now.getDay();
+
+        if (cfg.dailyEnabled && hhmm === cfg.dailyTime && this.lastDailyRunDate !== todayKey) {
+          this.lastDailyRunDate = todayKey;
+          await runRoutine('DAILY_AUTO');
+        }
+
+        if (
+          cfg.weeklyEnabled &&
+          dayOfWeek === cfg.weeklyDay &&
+          hhmm === cfg.weeklyTime &&
+          this.lastWeeklyRunDate !== todayKey
+        ) {
+          this.lastWeeklyRunDate = todayKey;
+          await runRoutine('WEEKLY_AUTO');
+        }
+      } catch (err: any) {
+        console.warn('[AutoDB] Schedule check error:', err.message);
+      }
+    };
+
+    this.backupIntervalTimer = setInterval(checkSchedule, 60 * 1000);
+    if (typeof this.backupIntervalTimer.unref === 'function') {
+      this.backupIntervalTimer.unref();
+    }
+    console.log('[AutoDB] ⏰ Automated daily & weekly backup scheduler initialized.');
   }
 
   /**
@@ -285,16 +361,15 @@ export class AutoDatabaseManager {
     await prisma.$queryRaw`SELECT 1`;
     const latencyMs = Date.now() - startTime;
 
-    const [userCount, clientCount, leadCount, projectCount, invoiceCount, paymentCount] = await Promise.all([
+    const [userCount, clientCount, leadCount, projectCount, invoiceCount, paymentCount, backups] = await Promise.all([
       prisma.user.count(),
       prisma.client.count(),
       prisma.lead.count(),
       prisma.project.count(),
       prisma.invoice.count(),
       prisma.payment.count(),
+      BackupService.listBackups(),
     ]);
-
-    const backups = BackupService.listBackups();
 
     return {
       status: 'healthy',
@@ -312,6 +387,7 @@ export class AutoDatabaseManager {
         totalSnapshots: backups.length,
         latestBackup: backups[0]?.filename || null,
         lastBackupAt: backups[0]?.createdAt || null,
+        latestVerificationStatus: backups[0]?.verificationStatus || null,
       },
     };
   }

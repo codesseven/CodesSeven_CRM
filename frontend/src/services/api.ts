@@ -60,7 +60,13 @@ api.interceptors.response.use(
         localStorage.removeItem('cs_refresh_token');
         localStorage.removeItem('cs_user');
         window.location.href = '/login';
-        return Promise.reject(error);
+        if (error.response?.status === 403) {
+      window.dispatchEvent(
+        new CustomEvent('cs:rbac-refresh', { detail: { url: originalRequest?.url } })
+      );
+    }
+
+    return Promise.reject(error);
       }
 
       try {
@@ -85,6 +91,12 @@ api.interceptors.response.use(
       } finally {
         isRefreshing = false;
       }
+    }
+
+    if (error.response?.status === 403) {
+      window.dispatchEvent(
+        new CustomEvent('cs:rbac-refresh', { detail: { url: originalRequest?.url } })
+      );
     }
 
     return Promise.reject(error);

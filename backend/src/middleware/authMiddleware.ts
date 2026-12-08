@@ -1,11 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService, TokenPayload } from '../services/authService';
+import { prisma } from '../config/prisma';
 
 export interface AuthenticatedRequest extends Request {
   user?: TokenPayload;
 }
 
-export function authenticate(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+export async function authenticate(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     let token: string | undefined;
     const authHeader = req.headers.authorization;
@@ -21,7 +22,21 @@ export function authenticate(req: AuthenticatedRequest, res: Response, next: Nex
     }
 
     const decoded = AuthService.verifyAccessToken(token);
-    req.user = decoded;
+    const dbUser = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: { id: true, email: true, role: true, isActive: true, deletedAt: true },
+    });
+
+    if (!dbUser || !dbUser.isActive || dbUser.deletedAt) {
+      res.status(401).json({ success: false, message: 'Account inactive or access revoked.' });
+      return;
+    }
+
+    req.user = {
+      ...decoded,
+      email: dbUser.email,
+      role: dbUser.role,
+    };
     next();
   } catch (error) {
     res.status(401).json({ success: false, message: 'Invalid or expired access token.' });

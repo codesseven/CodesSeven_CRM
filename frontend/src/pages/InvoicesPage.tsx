@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
 import { Invoice, Client, InvoiceAnalyticsData } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { downloadAuthenticatedPdf } from '../utils/exportUtils';
+import { Toast } from '../components/leads/LeadModals';
 import {
   CreateEditInvoiceModal,
   ViewInvoiceModal,
@@ -23,20 +25,16 @@ import {
   AlertTriangle,
   Clock,
   Search,
-  Filter,
   FileText,
   TrendingUp,
-  DollarSign,
-  PieChart,
   RefreshCw,
   MoreVertical,
   Eye,
   Edit,
-  Mail,
   Repeat,
   Landmark,
   ShieldCheck,
-  ChevronDown,
+  Loader2,
 } from 'lucide-react';
 
 export const InvoicesPage: React.FC = () => {
@@ -60,24 +58,82 @@ export const InvoicesPage: React.FC = () => {
   const [adjInvoice, setAdjInvoice] = useState<Invoice | null>(null);
   const [reminderInvoice, setReminderInvoice] = useState<Invoice | null>(null);
 
-  // Secondary Tools Modals
+  // Secondary Tools Modals & Download Feedback
   const [isGSTModalOpen, setIsGSTModalOpen] = useState(false);
   const [isRecurringModalOpen, setIsRecurringModalOpen] = useState(false);
   const [isReconModalOpen, setIsReconModalOpen] = useState(false);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  // Dropdown Action Menu
-  const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  // Dropdown Action Menu (anchored safely via viewport coordinates to avoid overflow clipping)
+  const [activeMenu, setActiveMenu] = useState<{
+    id: string;
+    top: number;
+    right: number;
+    openUp: boolean;
+  } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setActiveMenuId(null);
+      const target = e.target as HTMLElement;
+      if (target.closest('[data-invoice-menu-trigger]')) return;
+      if (menuRef.current && !menuRef.current.contains(target)) {
+        setActiveMenu(null);
       }
     };
+    const handleScrollOrResize = () => setActiveMenu(null);
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+    };
   }, []);
+
+  const toggleActionMenu = (invId: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    if (activeMenu?.id === invId) {
+      setActiveMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const openUp = window.innerHeight - rect.bottom < 230;
+    setActiveMenu({
+      id: invId,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      right: Math.max(12, window.innerWidth - rect.right),
+      openUp,
+    });
+  };
+
+  const formatCurrencyINR = (amount: number | string | null | undefined): string => {
+    const numeric = Number(amount || 0);
+    return `₹${numeric.toLocaleString('en-IN')}`;
+  };
+
+  const getStatusBadgeClass = (status: string): string => {
+    switch (status) {
+      case 'PAID':
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      case 'PARTIALLY_PAID':
+        return 'bg-amber-50 text-amber-700 border-amber-200';
+      case 'OVERDUE':
+        return 'bg-rose-50 text-rose-700 border-rose-200';
+      case 'ISSUED':
+        return 'bg-blue-50 text-blue-700 border-blue-200';
+      case 'SENT':
+        return 'bg-sky-50 text-sky-700 border-sky-200';
+      case 'CANCELLED':
+        return 'bg-slate-100 text-slate-500 border-slate-200';
+      case 'DRAFT':
+      default:
+        return 'bg-slate-100 text-slate-600 border-slate-200';
+    }
+  };
+
+  const formatStatusLabel = (status: string): string => status.replace(/_/g, ' ');
 
   const fetchInvoices = async () => {
     setLoading(true);
@@ -102,15 +158,24 @@ export const InvoicesPage: React.FC = () => {
     api.get('/clients?limit=100').then((res) => setClients(res.data.data)).catch(() => {});
   }, []);
 
-  const handleGeneratePDF = async (invId: string) => {
+  const handleGeneratePDF = async (inv: Invoice) => {
+    if (downloadingPdfId) return;
+    setDownloadingPdfId(inv.id);
     try {
-      const res = await api.post(`/finance/invoices/${invId}/generate-pdf`);
-      if (res.data.downloadUrl) {
-        window.open(res.data.downloadUrl, '_blank');
-      }
+      const savedName = await downloadAuthenticatedPdf(
+        `/finance/invoices/${inv.id}/generate-pdf`,
+        `${inv.invoiceId}.pdf`,
+        'post'
+      );
+      setToast({ message: `Downloaded ${savedName} successfully`, type: 'success' });
       fetchInvoices();
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to generate PDF');
+      setToast({
+        message: err?.message || 'Failed to generate or download invoice PDF',
+        type: 'error',
+      });
+    } finally {
+      setDownloadingPdfId(null);
     }
   };
 
@@ -366,26 +431,29 @@ export const InvoicesPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 4. Invoices Table with Calibrated Columns & No Overlap */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs table-fixed">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px] font-extrabold">
+      {/* 4. Invoices Table (Desktop fits all 8 columns cleanly; Tablet controlled scroll; Mobile cards) */}
+      <div className="w-full bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        {/* Desktop & Tablet Table */}
+        <div className="hidden md:block w-full overflow-x-auto lg:overflow-x-visible">
+          <table className="w-full min-w-[920px] lg:min-w-0 table-fixed text-left text-xs border-collapse box-border">
+            <thead className="bg-slate-50/90 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px] font-extrabold">
               <tr>
-                <th className="py-2.5 px-3 w-[13%] min-w-[110px]">Invoice #</th>
-                <th className="py-2.5 px-3 w-[20%] min-w-[140px]">Billed Client</th>
-                <th className="py-2.5 px-2 w-[11%] min-w-[85px]">Date & Due</th>
-                <th className="py-2.5 px-2 w-[11%] min-w-[85px]">Total Amount</th>
-                <th className="py-2.5 px-2 w-[10%] min-w-[80px]">Paid</th>
-                <th className="py-2.5 px-2 w-[10%] min-w-[80px]">Balance Due</th>
-                <th className="py-2.5 px-2 w-[9%] min-w-[75px] text-center">Status</th>
-                <th className="py-2.5 px-3 w-[16%] min-w-[115px] text-right">Actions</th>
+                <th className="py-3 px-2.5 lg:pl-4 lg:pr-2 w-[14%] align-middle whitespace-nowrap">Invoice #</th>
+                <th className="py-3 px-2 w-[18%] align-middle whitespace-nowrap">Billed Client</th>
+                <th className="py-3 px-2 w-[11%] align-middle whitespace-nowrap">Date & Due</th>
+                <th className="py-3 px-2 w-[11%] text-right align-middle whitespace-nowrap">Total Amount</th>
+                <th className="py-3 px-2 w-[9%] text-right align-middle whitespace-nowrap">Paid</th>
+                <th className="py-3 px-2 w-[10%] text-right align-middle whitespace-nowrap">Balance Due</th>
+                <th className="py-3 px-2 w-[10%] text-center align-middle whitespace-nowrap">Status</th>
+                <th className="py-3 px-2.5 lg:pl-2 lg:pr-4 w-[17%] text-right align-middle whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">Loading invoices...</td>
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                    Loading invoices...
+                  </td>
                 </tr>
               ) : filteredInvoices.length === 0 ? (
                 <tr>
@@ -394,217 +462,386 @@ export const InvoicesPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredInvoices.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50/80 transition group">
-                    {/* Invoice ID */}
-                    <td className="py-2.5 px-3 font-mono font-bold text-brand-700 whitespace-nowrap">
-                      <button
-                        onClick={() => setViewInvoice(inv)}
-                        className="hover:underline text-left"
-                        title="Click to view full invoice breakdown"
-                      >
-                        {inv.invoiceId}
-                      </button>
-                      {inv.templateName && (
-                        <p className="text-[9px] text-slate-400 font-sans uppercase font-normal">
-                          {inv.templateName.replace('_', ' ')}
-                        </p>
-                      )}
-                    </td>
+                filteredInvoices.map((inv) => {
+                  const isDueOverdue =
+                    inv.balanceAmount > 0 && new Date(inv.dueDate) < new Date();
+                  const canRecordPay = (isAdmin || isAccounts) && inv.balanceAmount > 0;
 
-                    {/* Client Name & GSTIN */}
-                    <td className="py-2.5 px-3 truncate" title={inv.client?.companyName}>
-                      <p className="font-bold text-slate-900 truncate">{inv.client?.companyName}</p>
-                      <p className="text-[10px] text-slate-400 truncate font-mono">
-                        {inv.client?.gstin ? `GST: ${inv.client.gstin}` : inv.client?.contactPerson}
-                      </p>
-                    </td>
-
-                    {/* Invoice Date & Due Date */}
-                    <td className="py-2.5 px-2 whitespace-nowrap text-[11px]">
-                      <p className="text-slate-700 font-medium">
-                        {new Date(inv.invoiceDate).toLocaleDateString()}
-                      </p>
-                      <p className={`text-[10px] ${
-                        inv.balanceAmount > 0 && new Date(inv.dueDate) < new Date()
-                          ? 'text-rose-600 font-bold'
-                          : 'text-slate-400'
-                      }`}>
-                        Due: {new Date(inv.dueDate).toLocaleDateString()}
-                      </p>
-                    </td>
-
-                    {/* Total Amount */}
-                    <td className="py-2.5 px-2 font-bold text-slate-900 whitespace-nowrap">
-                      <p className="font-mono">₹{Number(inv.totalAmount).toLocaleString('en-IN')}</p>
-                      <p className="text-[9px] text-slate-400 font-normal">
-                        {inv.isInterState ? '18% IGST' : 'CGST+SGST'}
-                      </p>
-                    </td>
-
-                    {/* Paid Amount */}
-                    <td className="py-2.5 px-2 font-semibold text-emerald-600 whitespace-nowrap font-mono">
-                      ₹{Number(inv.paidAmount).toLocaleString('en-IN')}
-                    </td>
-
-                    {/* Balance Due */}
-                    <td className="py-2.5 px-2 font-bold whitespace-nowrap font-mono">
-                      <span className={inv.balanceAmount > 0 ? 'text-rose-600' : 'text-slate-400'}>
-                        ₹{Number(inv.balanceAmount).toLocaleString('en-IN')}
-                      </span>
-                    </td>
-
-                    {/* Status Badge */}
-                    <td className="py-2.5 px-2 text-center whitespace-nowrap">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                          inv.status === 'PAID'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : inv.status === 'PARTIALLY_PAID'
-                            ? 'bg-amber-100 text-amber-800'
-                            : inv.status === 'OVERDUE'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-blue-100 text-blue-800'
-                        }`}
-                      >
-                        {inv.status}
-                      </span>
-                    </td>
-
-                    {/* Actions: Primary Buttons + Clean Dropdown */}
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1.5 relative">
-                        {/* 1. PDF Button */}
+                  return (
+                    <tr key={inv.id} className="hover:bg-slate-50/80 transition group">
+                      {/* 1. Invoice # */}
+                      <td className="py-3 px-2.5 lg:pl-4 lg:pr-2 align-middle">
                         <button
-                          onClick={() => handleGeneratePDF(inv.id)}
-                          className="px-2 py-1 text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg text-xs font-bold flex items-center gap-1 shadow-2xs"
-                          title="Generate & View Official PDF"
+                          type="button"
+                          onClick={() => setViewInvoice(inv)}
+                          className="font-mono text-[11px] font-bold text-brand-700 hover:underline text-left block truncate max-w-full"
+                          title={`${inv.invoiceId} — Click to view full invoice breakdown`}
                         >
-                          <FileDown className="w-3.5 h-3.5 text-brand-600" />
-                          <span>PDF</span>
+                          {inv.invoiceId}
                         </button>
-
-                        {/* 2. Quick Pay Button (if balance due) or View Details Button */}
-                        {(isAdmin || isAccounts) && inv.balanceAmount > 0 ? (
-                          <button
-                            onClick={() => setPayInvoice(inv)}
-                            className="px-2 py-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-xs font-bold flex items-center gap-1 shadow-2xs"
-                            title="Record Verified Payment"
-                          >
-                            <CreditCard className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Pay</span>
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setViewInvoice(inv)}
-                            className="p-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-bold"
-                            title="View Breakdown"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
+                        {inv.templateName && (
+                          <p className="text-[9px] text-slate-400 font-sans uppercase font-medium mt-0.5 truncate">
+                            {inv.templateName.replace(/_/g, ' ')}
+                          </p>
                         )}
+                      </td>
 
-                        {/* 3. Sleek Dropdown Action Menu */}
-                        <div className="relative">
+                      {/* 2. Billed Client */}
+                      <td
+                        className="py-3 px-2 align-middle overflow-hidden"
+                        title={inv.client?.companyName || ''}
+                      >
+                        <p className="font-bold text-xs text-slate-900 truncate leading-snug">
+                          {inv.client?.companyName || '—'}
+                        </p>
+                        <p className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
+                          {inv.client?.gstin
+                            ? `GST: ${inv.client.gstin}`
+                            : inv.client?.contactPerson || 'Unregistered'}
+                        </p>
+                      </td>
+
+                      {/* 3. Date & Due */}
+                      <td className="py-3 px-2 align-middle whitespace-nowrap text-[11px]">
+                        <p className="text-slate-700 font-semibold leading-snug">
+                          {new Date(inv.invoiceDate).toLocaleDateString()}
+                        </p>
+                        <p
+                          className={`text-[10px] mt-0.5 ${
+                            isDueOverdue ? 'text-rose-600 font-bold' : 'text-slate-400 font-medium'
+                          }`}
+                        >
+                          Due: {new Date(inv.dueDate).toLocaleDateString()}
+                        </p>
+                      </td>
+
+                      {/* 4. Total Amount */}
+                      <td className="py-3 px-2 align-middle text-right whitespace-nowrap">
+                        <p className="font-bold text-xs text-slate-900 font-mono tabular-nums leading-snug">
+                          {formatCurrencyINR(inv.totalAmount)}
+                        </p>
+                        <p className="text-[9.5px] text-slate-400 font-medium mt-0.5">
+                          {inv.isInterState ? '18% IGST' : 'CGST + SGST'}
+                        </p>
+                      </td>
+
+                      {/* 5. Paid */}
+                      <td className="py-3 px-2 align-middle text-right whitespace-nowrap">
+                        <span className="font-semibold text-xs text-emerald-600 font-mono tabular-nums">
+                          {formatCurrencyINR(inv.paidAmount)}
+                        </span>
+                      </td>
+
+                      {/* 6. Balance Due */}
+                      <td className="py-3 px-2 align-middle text-right whitespace-nowrap">
+                        <span
+                          className={`font-bold text-xs font-mono tabular-nums ${
+                            inv.balanceAmount > 0 ? 'text-rose-600' : 'text-slate-400 font-semibold'
+                          }`}
+                        >
+                          {formatCurrencyINR(inv.balanceAmount)}
+                        </span>
+                      </td>
+
+                      {/* 7. Status */}
+                      <td className="py-3 px-1.5 align-middle text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] font-extrabold border tracking-tight ${getStatusBadgeClass(
+                            inv.status
+                          )}`}
+                        >
+                          {formatStatusLabel(inv.status)}
+                        </span>
+                      </td>
+
+                      {/* 8. Actions */}
+                      <td className="py-3 px-2.5 lg:pl-2 lg:pr-4 align-middle text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
                           <button
-                            onClick={() => setActiveMenuId(activeMenuId === inv.id ? null : inv.id)}
-                            className={`p-1 text-slate-500 hover:text-slate-800 border rounded-lg transition ${
-                              activeMenuId === inv.id ? 'bg-slate-200 border-slate-300' : 'border-slate-200 hover:bg-slate-100'
+                            type="button"
+                            disabled={downloadingPdfId === inv.id}
+                            onClick={() => handleGeneratePDF(inv)}
+                            className="h-6 px-1.5 text-brand-700 bg-brand-50 hover:bg-brand-100 disabled:opacity-60 border border-brand-200 rounded-md text-[10px] font-bold inline-flex items-center justify-center gap-0.5 shrink-0 transition"
+                            title="Generate & Download Official PDF"
+                          >
+                            {downloadingPdfId === inv.id ? (
+                              <Loader2 className="w-3 h-3 text-brand-600 shrink-0 animate-spin" />
+                            ) : (
+                              <FileDown className="w-3 h-3 text-brand-600 shrink-0" />
+                            )}
+                            <span>{downloadingPdfId === inv.id ? '...' : 'PDF'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setViewInvoice(inv)}
+                            className="h-6 px-1.5 text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md text-[10px] font-bold inline-flex items-center justify-center gap-0.5 shrink-0 transition"
+                            title="View Full Invoice Breakdown"
+                          >
+                            <Eye className="w-3 h-3 text-slate-500 shrink-0" />
+                            <span>View</span>
+                          </button>
+
+                          {canRecordPay && (
+                            <button
+                              type="button"
+                              onClick={() => setPayInvoice(inv)}
+                              className="h-6 px-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md text-[10px] font-bold inline-flex items-center justify-center gap-0.5 shrink-0 transition"
+                              title="Record Verified Payment"
+                            >
+                              <CreditCard className="w-3 h-3 text-emerald-600 shrink-0" />
+                              <span>Pay</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            data-invoice-menu-trigger
+                            onClick={(e) => toggleActionMenu(inv.id, e)}
+                            className={`h-6 w-6 text-slate-500 hover:text-slate-800 border rounded-md inline-flex items-center justify-center shrink-0 transition ${
+                              activeMenu?.id === inv.id
+                                ? 'bg-slate-200 border-slate-300 text-slate-800'
+                                : 'bg-white border-slate-200 hover:bg-slate-100'
                             }`}
                             title="More Actions"
+                            aria-label="More Actions"
                           >
                             <MoreVertical className="w-3.5 h-3.5" />
                           </button>
-
-                          {activeMenuId === inv.id && (
-                            <div
-                              ref={menuRef}
-                              className="absolute right-0 top-full mt-1 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-30 text-left animate-fadeIn"
-                            >
-                              <button
-                                onClick={() => {
-                                  setActiveMenuId(null);
-                                  setViewInvoice(inv);
-                                }}
-                                className="w-full px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
-                              >
-                                <Eye className="w-3.5 h-3.5 text-slate-400" />
-                                <span>View Full Details</span>
-                              </button>
-
-                              {(isAdmin || isAccounts) && inv.balanceAmount === inv.totalAmount && (
-                                <button
-                                  onClick={() => {
-                                    setActiveMenuId(null);
-                                    setEditInvoice(inv);
-                                    setIsCreateOpen(true);
-                                  }}
-                                  className="w-full px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
-                                >
-                                  <Edit className="w-3.5 h-3.5 text-blue-500" />
-                                  <span>Edit Invoice</span>
-                                </button>
-                              )}
-
-                              <button
-                                onClick={() => {
-                                  setActiveMenuId(null);
-                                  setAdjInvoice(inv);
-                                }}
-                                className="w-full px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
-                              >
-                                <FileText className="w-3.5 h-3.5 text-purple-500" />
-                                <span>Issue Credit / Debit Note</span>
-                              </button>
-
-                              <button
-                                onClick={() => {
-                                  setActiveMenuId(null);
-                                  setReminderInvoice(inv);
-                                }}
-                                className="w-full px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
-                              >
-                                <Clock className="w-3.5 h-3.5 text-amber-500" />
-                                <span>Send Payment Reminder</span>
-                              </button>
-
-                              <button
-                                onClick={() => {
-                                  setActiveMenuId(null);
-                                  setReminderInvoice(inv);
-                                }}
-                                className="w-full px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
-                              >
-                                <Send className="w-3.5 h-3.5 text-brand-600" />
-                                <span>Transmit to Client</span>
-                              </button>
-
-                              {(isAdmin || isAccounts) && (
-                                <div className="border-t border-slate-100 my-1">
-                                  <button
-                                    onClick={() => {
-                                      setActiveMenuId(null);
-                                      handleDelete(inv.id, inv.invoiceId);
-                                    }}
-                                    className="w-full px-3 py-1.5 text-rose-600 hover:bg-rose-50 flex items-center gap-2 text-xs font-semibold"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                                    <span>Delete Invoice</span>
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          )}
                         </div>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+
+        {/* Mobile Responsive Card View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {loading ? (
+            <div className="py-10 text-center text-xs text-slate-400">Loading invoices...</div>
+          ) : filteredInvoices.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              No tax invoices match your filter criteria.
+            </div>
+          ) : (
+            filteredInvoices.map((inv) => {
+              const isDueOverdue = inv.balanceAmount > 0 && new Date(inv.dueDate) < new Date();
+              const canRecordPay = (isAdmin || isAccounts) && inv.balanceAmount > 0;
+
+              return (
+                <div key={inv.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setViewInvoice(inv)}
+                        className="font-mono text-xs font-bold text-brand-700 hover:underline block"
+                      >
+                        {inv.invoiceId}
+                      </button>
+                      <p className="text-sm font-bold text-slate-900 truncate mt-0.5">
+                        {inv.client?.companyName || '—'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-mono truncate">
+                        {inv.client?.gstin
+                          ? `GST: ${inv.client.gstin}`
+                          : inv.client?.contactPerson || 'Unregistered'}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 ${getStatusBadgeClass(
+                        inv.status
+                      )}`}
+                    >
+                      {formatStatusLabel(inv.status)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs">
+                    <div>
+                      <span className="text-[10px] text-slate-400 font-semibold block">Total</span>
+                      <span className="font-bold text-slate-900 font-mono tabular-nums">
+                        {formatCurrencyINR(inv.totalAmount)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 font-semibold block">Paid</span>
+                      <span className="font-semibold text-emerald-600 font-mono tabular-nums">
+                        {formatCurrencyINR(inv.paidAmount)}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] text-slate-400 font-semibold block">Balance</span>
+                      <span
+                        className={`font-bold font-mono tabular-nums ${
+                          inv.balanceAmount > 0 ? 'text-rose-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {formatCurrencyINR(inv.balanceAmount)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div>
+                      <span className="text-slate-500">
+                        {new Date(inv.invoiceDate).toLocaleDateString()}
+                      </span>
+                      <span className="mx-1.5 text-slate-300">•</span>
+                      <span className={isDueOverdue ? 'text-rose-600 font-bold' : 'text-slate-500'}>
+                        Due: {new Date(inv.dueDate).toLocaleDateString()}
+                      </span>
+                    </div>
+
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={downloadingPdfId === inv.id}
+                        onClick={() => handleGeneratePDF(inv)}
+                        className="h-7 px-2.5 text-brand-700 bg-brand-50 border border-brand-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                      >
+                        {downloadingPdfId === inv.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileDown className="w-3.5 h-3.5" />
+                        )}
+                        <span>{downloadingPdfId === inv.id ? '...' : 'PDF'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewInvoice(inv)}
+                        className="h-7 px-2.5 text-slate-700 bg-white border border-slate-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>View</span>
+                      </button>
+                      {canRecordPay && (
+                        <button
+                          type="button"
+                          onClick={() => setPayInvoice(inv)}
+                          className="h-7 px-2.5 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>Pay</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-invoice-menu-trigger
+                        onClick={(e) => toggleActionMenu(inv.id, e)}
+                        className="h-7 w-7 text-slate-500 bg-white border border-slate-200 rounded-lg inline-flex items-center justify-center"
+                        aria-label="More Actions"
+                      >
+                        <MoreVertical className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
+
+      {/* Fixed-position More Actions Menu (Prevents container clipping on any row or viewport) */}
+      {activeMenu &&
+        (() => {
+          const menuInv = filteredInvoices.find((i) => i.id === activeMenu.id);
+          if (!menuInv) return null;
+          return (
+            <div
+              ref={menuRef}
+              style={{
+                top: activeMenu.openUp ? undefined : activeMenu.top,
+                bottom: activeMenu.openUp ? window.innerHeight - activeMenu.top : undefined,
+                right: activeMenu.right,
+              }}
+              className="fixed w-52 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-left animate-fadeIn"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMenu(null);
+                  setViewInvoice(menuInv);
+                }}
+                className="w-full px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
+              >
+                <Eye className="w-3.5 h-3.5 text-slate-400" />
+                <span>View Full Details</span>
+              </button>
+
+              {(isAdmin || isAccounts) && menuInv.balanceAmount === menuInv.totalAmount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMenu(null);
+                    setEditInvoice(menuInv);
+                    setIsCreateOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
+                >
+                  <Edit className="w-3.5 h-3.5 text-blue-500" />
+                  <span>Edit Invoice</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMenu(null);
+                  setAdjInvoice(menuInv);
+                }}
+                className="w-full px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
+              >
+                <FileText className="w-3.5 h-3.5 text-purple-500" />
+                <span>Issue Credit / Debit Note</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMenu(null);
+                  setReminderInvoice(menuInv);
+                }}
+                className="w-full px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
+              >
+                <Clock className="w-3.5 h-3.5 text-amber-500" />
+                <span>Send Payment Reminder</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMenu(null);
+                  setReminderInvoice(menuInv);
+                }}
+                className="w-full px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 text-xs font-semibold"
+              >
+                <Send className="w-3.5 h-3.5 text-brand-600" />
+                <span>Transmit to Client</span>
+              </button>
+
+              {(isAdmin || isAccounts) && (
+                <div className="border-t border-slate-100 my-1 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMenu(null);
+                      handleDelete(menuInv.id, menuInv.invoiceId);
+                    }}
+                    className="w-full px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2 text-xs font-semibold"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                    <span>Delete Invoice</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       {/* MODALS */}
       {/* 1. Create or Edit Invoice */}
@@ -679,6 +916,15 @@ export const InvoicesPage: React.FC = () => {
         invoices={invoices}
         onSuccess={fetchInvoices}
       />
+
+      {/* Toast Notification */}
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
+      )}
     </div>
   );
 };

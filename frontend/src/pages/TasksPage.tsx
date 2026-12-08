@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { Task, Priority } from '../types';
@@ -9,18 +10,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   FolderGit2,
-  Users,
   Search,
-  Filter,
   ShieldCheck,
   Eye,
   Edit,
   Trash2,
   Send,
-  Calendar,
-  AlertCircle,
-  X,
-  RotateCcw
+  Paperclip,
+  X
 } from 'lucide-react';
 import {
   CreateEditTaskModal,
@@ -29,7 +26,8 @@ import {
   TaskReviewModal,
   DeleteTaskDialog,
   StaffOption,
-  ProjectOption
+  ProjectOption,
+  formatCategoryLabel
 } from '../components/tasks/TaskModals';
 import {
   TaskAnalyticsCards,
@@ -39,6 +37,7 @@ import { Toast } from '../components/leads/LeadModals';
 
 export const TasksPage: React.FC = () => {
   const { user, isAdmin } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Tasks List & Analytics
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -68,6 +67,23 @@ export const TasksPage: React.FC = () => {
   const [reviewTask, setReviewTask] = useState<Task | null>(null);
   const [deletingTask, setDeletingTask] = useState<Task | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  // Open deep-linked task from notifications (?taskId=...)
+  useEffect(() => {
+    const linkedTaskId = searchParams.get('taskId');
+    if (linkedTaskId) {
+      setViewingTaskId(linkedTaskId);
+    }
+  }, [searchParams]);
+
+  const handleCloseViewModal = () => {
+    setViewingTaskId(null);
+    if (searchParams.has('taskId')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('taskId');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   // Fetch References (Staff & Projects)
   useEffect(() => {
@@ -461,22 +477,54 @@ export const TasksPage: React.FC = () => {
                     task.dueDate &&
                     new Date(task.dueDate) < new Date(new Date().setHours(0, 0, 0, 0));
 
+                  const assignees = task.assignments || [];
                   const isAssignedToMe =
-                    task.assignedTo?.id === user?.id || task.assignedToId === user?.id;
+                    task.assignedTo?.id === user?.id ||
+                    task.assignedToId === user?.id ||
+                    assignees.some((a) => a.userId === user?.id);
+
+                  const attachmentCount =
+                    task._count?.taskAttachments ?? task.taskAttachments?.length ?? 0;
+
+                  const completedAssignees = assignees.filter((a) => a.status === 'COMPLETED').length;
+                  const overallPercent =
+                    typeof task.progressPercent === 'number'
+                      ? task.progressPercent
+                      : assignees.length > 0
+                      ? Math.round((completedAssignees / assignees.length) * 100)
+                      : task.status === 'COMPLETED'
+                      ? 100
+                      : 0;
 
                   return (
                     <tr key={task.id} className="hover:bg-slate-50/80 transition group">
-                      {/* Task ID & Title */}
+                      {/* Task ID, Category & Title */}
                       <td className="py-3 px-4">
                         <div className="flex items-start gap-2">
                           <button
                             onClick={() => setViewingTaskId(task.id)}
-                            className="text-left group-hover:text-brand-700 transition"
+                            className="text-left group-hover:text-brand-700 transition min-w-0"
                           >
-                            <span className="font-mono text-[10px] text-brand-700 font-extrabold block">
-                              {task.taskId}
-                            </span>
-                            <span className="font-bold text-slate-900 line-clamp-1 text-xs">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-[10px] text-brand-700 font-extrabold">
+                                {task.taskId}
+                              </span>
+                              {task.category && task.category !== 'OTHER' && (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                  {formatCategoryLabel(task.category)}
+                                </span>
+                              )}
+                              {attachmentCount > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[9px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded border border-slate-200"
+                                  title={`${attachmentCount} file attachment(s)`}
+                                >
+                                  <Paperclip className="w-2.5 h-2.5" />
+                                  {attachmentCount}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-bold text-slate-900 line-clamp-1 text-xs mt-0.5 block">
                               {task.title}
                             </span>
                           </button>
@@ -506,21 +554,51 @@ export const TasksPage: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Employee Name & Badge */}
+                      {/* Employees (Single or Multi-Assigned) */}
                       <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-5 h-5 rounded-full bg-slate-900 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
-                            {task.assignedTo?.name?.[0] || 'U'}
+                        {assignees.length > 1 ? (
+                          <div
+                            className="flex items-center gap-2"
+                            title={assignees.map((a) => `${a.user.name} (${a.status})`).join(', ')}
+                          >
+                            <div className="flex -space-x-1.5 shrink-0">
+                              {assignees.slice(0, 3).map((a) => (
+                                <div
+                                  key={a.id}
+                                  className={`w-5 h-5 rounded-full text-[9px] font-bold flex items-center justify-center ring-2 ring-white ${
+                                    a.status === 'COMPLETED'
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-800 text-white'
+                                  }`}
+                                >
+                                  {a.user?.name?.[0] || 'U'}
+                                </div>
+                              ))}
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-bold text-slate-800 text-[11px] truncate block">
+                                {assignees[0]?.user?.name} +{assignees.length - 1}
+                              </span>
+                              <span className="text-[9px] text-slate-500 font-semibold">
+                                {completedAssignees}/{assignees.length} done
+                              </span>
+                            </div>
                           </div>
-                          <div className="truncate">
-                            <span className="font-bold text-slate-800 text-[11px] truncate block">
-                              {task.assignedTo?.name || 'Unassigned'}
-                            </span>
-                            <span className="text-[9px] text-slate-400 font-mono">
-                              {task.assignedTo?.employeeId || ''}
-                            </span>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <div className="w-5 h-5 rounded-full bg-slate-900 text-white text-[9px] font-bold flex items-center justify-center flex-shrink-0">
+                              {task.assignedTo?.name?.[0] || 'U'}
+                            </div>
+                            <div className="truncate">
+                              <span className="font-bold text-slate-800 text-[11px] truncate block">
+                                {task.assignedTo?.name || 'Unassigned'}
+                              </span>
+                              <span className="text-[9px] text-slate-400 font-mono">
+                                {task.assignedTo?.employeeId || ''}
+                              </span>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </td>
 
                       {/* Priority */}
@@ -546,8 +624,17 @@ export const TasksPage: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Status */}
-                      <td className="py-3 px-2 text-center">{getStatusBadge(task.status)}</td>
+                      {/* Status & Progress */}
+                      <td className="py-3 px-2 text-center">
+                        <div className="inline-flex flex-col items-center gap-1">
+                          {getStatusBadge(task.status)}
+                          {assignees.length > 1 && (
+                            <span className="text-[9px] font-bold text-slate-500">
+                              {overallPercent}% Overall
+                            </span>
+                          )}
+                        </div>
+                      </td>
 
                       {/* Table Actions */}
                       <td className="py-3 px-3 text-right">
@@ -651,22 +738,23 @@ export const TasksPage: React.FC = () => {
           taskId={viewingTaskId}
           isAdmin={isAdmin}
           currentUserId={user?.id}
-          onClose={() => setViewingTaskId(null)}
+          onClose={handleCloseViewModal}
+          onTaskUpdated={handleRefreshAll}
           onEdit={(t: Task) => {
-            setViewingTaskId(null);
+            handleCloseViewModal();
             setEditingTask(t);
             setCreateModalOpen(true);
           }}
           onProgress={(t: Task) => {
-            setViewingTaskId(null);
+            handleCloseViewModal();
             setProgressTask(t);
           }}
           onReview={(t: Task) => {
-            setViewingTaskId(null);
+            handleCloseViewModal();
             setReviewTask(t);
           }}
           onDelete={(t: Task) => {
-            setViewingTaskId(null);
+            handleCloseViewModal();
             setDeletingTask(t);
           }}
         />

@@ -1,46 +1,31 @@
 import { Router } from 'express';
 import { TaskController, ActivityController } from '../controllers/taskController';
 import { authenticate } from '../middleware/authMiddleware';
-import { requireRoles } from '../middleware/rbacMiddleware';
-import { Role } from '@prisma/client';
+import { requirePermission, requireStaff } from '../middleware/rbacMiddleware';
+import { taskFilesUploadMiddleware } from '../middleware/taskUploadMiddleware';
 
 const router = Router();
 
-// All task routes require authentication
+// All task routes require authentication and staff role
 router.use(authenticate);
+router.use(requireStaff());
 
-// 1. List tasks with strict server-side scoping
-router.get('/', TaskController.listTasks);
+router.get('/', requirePermission('TASKS', 'view'), TaskController.listTasks);
+router.get('/staff', requirePermission('TASKS', 'view'), TaskController.getStaff);
+router.get('/analytics', requirePermission('TASKS', 'view'), TaskController.getTaskAnalytics);
 
-// 2. Fetch active staff / employees for assignment dropdowns
-router.get('/staff', TaskController.getStaff);
+router.get('/system/activities', requirePermission('TASKS', 'view'), ActivityController.listActivities);
+router.post('/system/activities', requirePermission('TASKS', 'create'), ActivityController.createActivity);
 
-// 3. Task & Project role-based analytics
-router.get('/analytics', TaskController.getTaskAnalytics);
-
-// 4. Get single task by ID (Strict ownership validation)
-router.get('/:id', TaskController.getTaskById);
-
-// 5. Create new task (Super Admin / Admin can assign to anyone; employee assigns to self)
-router.post('/', TaskController.createTask);
-
-// 6. Update task (Super Admin edits all; Employee can only update status/remarks of own task)
-router.put('/:id', TaskController.updateTask);
-
-// 7. Submit task for Admin Review (Assigned employee)
-router.post('/:id/submit-review', TaskController.submitForReview);
-
-// 8. Admin review: Approve or Reject (Super Admin & Admin only)
-router.post('/:id/review', requireRoles(Role.SUPER_ADMIN, Role.ADMIN), TaskController.reviewTask);
-
-// 9. Add task progress remarks, notes or attachment
-router.post('/:id/activities', TaskController.addTaskActivity);
-
-// 10. Delete task (Super Admin & Admin only - 403 for employees)
-router.delete('/:id', TaskController.deleteTask);
-
-// 11. Legacy CRM activity routes
-router.get('/system/activities', ActivityController.listActivities);
-router.post('/system/activities', ActivityController.createActivity);
+router.get('/:id', requirePermission('TASKS', 'view'), TaskController.getTaskById);
+router.post('/', requirePermission('TASKS', 'create'), taskFilesUploadMiddleware, TaskController.createTask);
+router.put('/:id', requirePermission('TASKS', 'edit'), TaskController.updateTask);
+router.patch('/:id/my-progress', requirePermission('TASKS', 'edit'), TaskController.updateMyProgress);
+router.post('/:id/submit-review', requirePermission('TASKS', 'edit'), TaskController.submitForReview);
+router.post('/:id/review', requirePermission('TASKS', 'manage'), TaskController.reviewTask);
+router.post('/:id/activities', requirePermission('TASKS', 'edit'), TaskController.addTaskActivity);
+router.post('/:id/attachments', requirePermission('TASKS', 'edit'), taskFilesUploadMiddleware, TaskController.uploadAttachments);
+router.get('/:id/attachments/:attachmentId', requirePermission('TASKS', 'view'), TaskController.serveAttachment);
+router.delete('/:id', requirePermission('TASKS', 'delete'), TaskController.deleteTask);
 
 export default router;

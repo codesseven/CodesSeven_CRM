@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   X,
   Phone,
@@ -36,21 +37,29 @@ export interface DashboardLead {
   companyName: string;
   industryName?: string | null;
   contactPerson: string;
+  designation?: string | null;
   phone: string;
+  whatsappNumber?: string | null;
+  alternatePhone?: string | null;
+  email?: string | null;
+  website?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  serviceRequirement?: string | null;
+  leadSource?: string;
+  leadType?: string;
+  decisionMaker?: string | null;
+  expectedClosingDate?: string | null;
   budget?: number | null;
+  priority?: string;
   status: string;
+  assignedToId?: string | null;
+  assignedTo?: { id: string; name: string; employeeId?: string };
   nextFollowUpDate?: string | null;
   createdAt?: string;
   notes?: string | null;
-  email?: string | null;
-  city?: string | null;
-  state?: string | null;
-  whatsappNumber?: string | null;
-  website?: string | null;
-  address?: string | null;
-  serviceRequirement?: string | null;
-  leadSource?: string;
-  priority?: string;
 }
 
 // ─── Toast Notification ───────────────────────────────────────────────────────
@@ -81,7 +90,7 @@ export const ViewLeadModal: React.FC<{
 }> = ({ lead, onClose, onEdit }) => {
   const [fullLead, setFullLead] = useState<any>(null);
   const [loadingProfile, setLoadingProfile] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'FOLLOWUPS' | 'COMMERCIALS' | 'TASKS'>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'TIMELINE' | 'FOLLOWUPS' | 'COMMERCIALS' | 'TASKS'>('OVERVIEW');
   const [copied, setCopied] = useState<boolean>(false);
 
   useEffect(() => {
@@ -142,6 +151,7 @@ export const ViewLeadModal: React.FC<{
   );
 
   const followUpsCount = d.followUps?.length || 0;
+  const activitiesCount = d.leadActivities?.length || 0;
   const commercialsCount = (d.proposals?.length || 0) + (d.quotations?.length || 0);
   const tasksCount = d.tasks?.length || 0;
 
@@ -274,6 +284,18 @@ export const ViewLeadModal: React.FC<{
             </button>
 
             <button
+              onClick={() => setActiveTab('TIMELINE')}
+              className={`pb-2.5 px-2.5 transition flex items-center gap-1.5 border-b-2 ${
+                activeTab === 'TIMELINE'
+                  ? 'border-brand-600 text-brand-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Activity Timeline ({activitiesCount})</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('FOLLOWUPS')}
               className={`pb-2.5 px-2.5 transition flex items-center gap-1.5 border-b-2 ${
                 activeTab === 'FOLLOWUPS'
@@ -357,6 +379,7 @@ export const ViewLeadModal: React.FC<{
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                   <Field label="Contact Person" value={d.contactPerson} icon={User} />
+                  <Field label="Designation" value={d.designation} icon={Briefcase} />
                   <Field
                     label="Primary Phone"
                     value={d.phone ? <a href={`tel:${d.phone}`} className="text-brand-600 hover:underline">{d.phone}</a> : null}
@@ -367,6 +390,7 @@ export const ViewLeadModal: React.FC<{
                     value={cleanPhone ? <a href={`https://wa.me/${cleanPhone}`} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline">{d.whatsappNumber || d.phone}</a> : null}
                     icon={MessageSquare}
                   />
+                  <Field label="Alternate Phone" value={d.alternatePhone} icon={Phone} />
                   <Field
                     label="Email Address"
                     value={d.email ? <a href={`mailto:${d.email}`} className="text-brand-600 hover:underline">{d.email}</a> : null}
@@ -378,6 +402,7 @@ export const ViewLeadModal: React.FC<{
                     icon={Globe}
                   />
                   <Field label="Industry Sector" value={d.industryName} icon={Tag} />
+                  <Field label="Lead Type" value={d.leadType || 'B2B'} icon={Building2} />
                 </div>
               </div>
 
@@ -389,6 +414,12 @@ export const ViewLeadModal: React.FC<{
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                   <Field label="Requirement / Project Scope" value={d.serviceRequirement} icon={Briefcase} />
+                  <Field label="Decision Maker" value={d.decisionMaker} icon={UserCheck} />
+                  <Field
+                    label="Expected Closing Date"
+                    value={d.expectedClosingDate ? new Date(d.expectedClosingDate).toLocaleDateString('en-IN') : null}
+                    icon={Calendar}
+                  />
                   <Field label="Lead Source" value={d.leadSource} icon={Tag} />
                   <Field label="Source Reference / URL" value={d.sourceUrl} icon={Globe} />
                 </div>
@@ -400,9 +431,10 @@ export const ViewLeadModal: React.FC<{
                   <MapPin className="w-3.5 h-3.5 text-brand-600" />
                   <span>Location & Address</span>
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <Field label="City" value={d.city} icon={MapPin} />
                   <Field label="State / Region" value={d.state || 'Maharashtra'} icon={MapPin} />
+                  <Field label="PIN Code" value={d.pincode} icon={MapPin} />
                   <Field label="Office / Site Address" value={d.address} icon={MapPin} />
                 </div>
               </div>
@@ -442,6 +474,52 @@ export const ViewLeadModal: React.FC<{
                   <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">
                     {d.notes}
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 1.5: ACTIVITY TIMELINE */}
+          {activeTab === 'TIMELINE' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <p className="text-xs font-bold text-slate-700">Lead Audit & Activity Timeline ({activitiesCount})</p>
+                <span className="text-[10px] text-slate-400">Real-time creation, reassignment, status & budget logs</span>
+              </div>
+
+              {activitiesCount === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-xs">
+                  <ShieldCheck className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                  <p className="font-semibold text-slate-600">No activity logs recorded yet</p>
+                </div>
+              ) : (
+                <div className="relative pl-6 border-l-2 border-slate-200 space-y-4 my-2">
+                  {d.leadActivities.map((act: any) => (
+                    <div key={act.id} className="relative bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <span className="absolute -left-[31px] top-3 w-3.5 h-3.5 rounded-full bg-brand-600 border-2 border-white shadow-xs"></span>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 bg-brand-50 text-brand-700 rounded border border-brand-200">
+                          {act.type.replace('_', ' ')}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {new Date(act.createdAt).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-slate-800">{act.remarks || act.type}</p>
+                      {(act.oldValue || act.newValue) && (
+                        <div className="flex items-center gap-2 text-[11px] mt-1 font-mono bg-white p-1.5 rounded border border-slate-100">
+                          {act.oldValue && <span className="text-rose-600 line-through">{act.oldValue}</span>}
+                          {act.oldValue && act.newValue && <span className="text-slate-400">→</span>}
+                          {act.newValue && <span className="text-emerald-600 font-bold">{act.newValue}</span>}
+                        </div>
+                      )}
+                      {act.user && (
+                        <p className="text-[10px] text-slate-500 mt-1.5">
+                          By: <strong>{act.user.name}</strong> ({act.user.role?.replace('_', ' ')})
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -624,27 +702,51 @@ export const EditLeadModal: React.FC<{
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }> = ({ lead, onClose, onSuccess, onError }) => {
+  const { isSuperAdmin, isAdmin, isSalesManager } = useAuth();
+  const canReassign = isSuperAdmin || isAdmin || isSalesManager;
+  const [employees, setEmployees] = useState<any[]>([]);
+
   const [form, setForm] = useState({
     companyName: lead.companyName || '',
     contactPerson: lead.contactPerson || '',
+    designation: lead.designation || '',
     phone: lead.phone || '',
     whatsappNumber: lead.whatsappNumber || '',
+    alternatePhone: lead.alternatePhone || '',
     email: lead.email || '',
     website: lead.website || '',
     address: lead.address || '',
     city: lead.city || '',
     state: lead.state || '',
+    pincode: lead.pincode || '',
     industryName: lead.industryName || '',
     serviceRequirement: lead.serviceRequirement || '',
     leadSource: lead.leadSource || 'Website',
+    leadType: lead.leadType || 'B2B',
+    decisionMaker: lead.decisionMaker || '',
+    expectedClosingDate: lead.expectedClosingDate ? new Date(lead.expectedClosingDate).toISOString().slice(0, 10) : '',
     budget: lead.budget ? String(lead.budget) : '',
     priority: lead.priority || 'MEDIUM',
     status: lead.status || 'NEW',
+    assignedToId: lead.assignedToId || lead.assignedTo?.id || '',
     nextFollowUpDate: lead.nextFollowUpDate ? new Date(lead.nextFollowUpDate).toISOString().slice(0, 16) : '',
     notes: lead.notes || '',
   });
   const [saving, setSaving] = useState(false);
   const [phoneError, setPhoneError] = useState('');
+  const [industriesList, setIndustriesList] = useState<Array<{ id: string; name: string }>>([]);
+
+  useEffect(() => {
+    api.get('/catalog/industries?activeOnly=true')
+      .then((res) => setIndustriesList(res.data.data || []))
+      .catch(() => {});
+
+    if (canReassign) {
+      api.get('/users/employees?status=true')
+        .then((res) => setEmployees(res.data.data || []))
+        .catch(() => {});
+    }
+  }, [canReassign]);
 
   const handleChange = (field: string, value: string) => {
     setForm(prev => ({ ...prev, [field]: value }));
@@ -664,11 +766,16 @@ export const EditLeadModal: React.FC<{
     if (!validate()) return;
     setSaving(true);
     try {
-      await api.put(`/leads/${lead.id}`, {
+      const payload: any = {
         ...form,
         budget: form.budget ? Number(form.budget) : 0,
         nextFollowUpDate: form.nextFollowUpDate || null,
-      });
+        expectedClosingDate: form.expectedClosingDate || null,
+      };
+      if (!canReassign) {
+        delete payload.assignedToId;
+      }
+      await api.put(`/leads/${lead.id}`, payload);
       onSuccess(`Lead ${lead.leadId} updated successfully`);
       onClose();
     } catch (err: any) {
@@ -753,7 +860,23 @@ export const EditLeadModal: React.FC<{
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className={labelCls}>Industry Sector</label>
-                <input type="text" value={form.industryName} onChange={e => handleChange('industryName', e.target.value)} className={inputCls} placeholder="e.g. Hotel" />
+                <select
+                  value={form.industryName}
+                  onChange={(e) => handleChange('industryName', e.target.value)}
+                  className={inputCls}
+                >
+                  {form.industryName &&
+                    !industriesList.some(
+                      (ind) => ind.name.toLowerCase() === form.industryName.toLowerCase()
+                    ) && (
+                      <option value={form.industryName}>{form.industryName}</option>
+                    )}
+                  {industriesList.map((ind) => (
+                    <option key={ind.id} value={ind.name}>
+                      {ind.name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className={labelCls}>Service Requirement</label>
@@ -772,8 +895,8 @@ export const EditLeadModal: React.FC<{
 
           {/* Pipeline */}
           <div>
-            <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider mb-3 pb-1 border-b border-slate-100">Pipeline Status</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider mb-3 pb-1 border-b border-slate-100">Pipeline & Assignment</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className={labelCls}>Status</label>
                 <select value={form.status} onChange={e => handleChange('status', e.target.value)} className={selectCls}>
@@ -790,6 +913,19 @@ export const EditLeadModal: React.FC<{
                 <label className={labelCls}>Next Follow-up Date</label>
                 <input type="datetime-local" value={form.nextFollowUpDate} onChange={e => handleChange('nextFollowUpDate', e.target.value)} className={inputCls} />
               </div>
+              {canReassign && (
+                <div>
+                  <label className={labelCls}>Reassign Employee</label>
+                  <select value={form.assignedToId} onChange={e => handleChange('assignedToId', e.target.value)} className={selectCls}>
+                    <option value="">Select Employee...</option>
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} ({emp.employeeId || emp.role?.replace('_', ' ')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           </div>
 

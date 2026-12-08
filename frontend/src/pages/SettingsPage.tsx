@@ -1,307 +1,532 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../services/api';
-import { Settings, ShieldCheck, Database, Save, Download, RefreshCw, Key, Building } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { Toast } from '../components/leads/LeadModals';
+import { BrandingTab } from '../components/settings/BrandingTab';
+import { GstBankingTab } from '../components/settings/GstBankingTab';
+import { WhatsAppTab } from '../components/settings/WhatsAppTab';
+import { EmailNotificationsTab } from '../components/settings/EmailNotificationsTab';
+import {
+  BackupArchiveItem,
+  BackupOperationLogItem,
+  BackupRecoveryTab,
+} from '../components/settings/BackupRecoveryTab';
+import { SecurityMonitoringTab } from '../components/settings/SecurityMonitoringTab';
+import { validateSettingsForm } from '../utils/settingsValidation';
+import { ModuleKey } from '../types';
+import {
+  Building2,
+  Receipt,
+  MessageSquare,
+  Mail,
+  Database,
+  ShieldCheck,
+  Save,
+  RotateCcw,
+  AlertTriangle,
+  Lock,
+  Loader2,
+  Settings,
+} from 'lucide-react';
+
+type SettingsTabId = 'branding' | 'gst' | 'whatsapp' | 'email' | 'backups' | 'security';
+
+interface TabConfig {
+  id: SettingsTabId;
+  moduleKey: ModuleKey;
+  label: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const TABS: TabConfig[] = [
+  { id: 'branding', moduleKey: 'SETTINGS_BRANDING', label: 'Identity & Branding', description: 'Logo, signature, stamp & profile', icon: Building2 },
+  { id: 'gst', moduleKey: 'SETTINGS_GST_BANKING', label: 'GST & Banking', description: 'GSTIN, PAN, tax splits & bank', icon: Receipt },
+  { id: 'whatsapp', moduleKey: 'SETTINGS_WHATSAPP', label: 'WhatsApp Cloud API', description: 'Meta credentials & webhook', icon: MessageSquare },
+  { id: 'email', moduleKey: 'SETTINGS_EMAIL', label: 'Email & Templates', description: 'SMTP, alerts & invoice emails', icon: Mail },
+  { id: 'backups', moduleKey: 'SETTINGS_BACKUPS', label: 'Backup & Recovery', description: 'Snapshots, verify & restore', icon: Database },
+  { id: 'security', moduleKey: 'SETTINGS_SECURITY', label: 'Security & Monitoring', description: 'Sessions, 2FA & system health', icon: ShieldCheck },
+];
+
+function getModuleForSettingKey(key: string): ModuleKey {
+  if (key.startsWith('COMPANY_GSTIN') || key.startsWith('COMPANY_PAN') || key.startsWith('DEFAULT_GST') || key.startsWith('CGST_') || key.startsWith('SGST_') || key.startsWith('IGST_') || key.startsWith('TAX_') || key.startsWith('BANK_') || key === 'UPI_ID') {
+    return 'SETTINGS_GST_BANKING';
+  }
+  if (key.startsWith('WHATSAPP_')) return 'SETTINGS_WHATSAPP';
+  if (key.startsWith('SMTP_') || key.startsWith('EMAIL_') || key.startsWith('NOTIFY_') || key.startsWith('INVOICE_EMAIL_')) return 'SETTINGS_EMAIL';
+  if (key.startsWith('BACKUP_')) return 'SETTINGS_BACKUPS';
+  if (key.startsWith('SECURITY_')) return 'SETTINGS_SECURITY';
+  return 'SETTINGS_BRANDING';
+}
 
 export const SettingsPage: React.FC = () => {
-  const [settings, setSettings] = useState<Record<string, string>>({});
-  const [backups, setBackups] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [isBackingUp, setIsBackingUp] = useState(false);
+  const { user, isSuperAdmin, hasPermission } = useAuth();
 
-  const fetchSettingsAndBackups = async () => {
-    setLoading(true);
+  const visibleTabs = useMemo(
+    () => TABS.filter((t) => hasPermission(t.moduleKey, 'view')),
+    [hasPermission]
+  );
+
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('branding');
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  const [initialSettings, setInitialSettings] = useState<Record<string, string>>({});
+  const [secretFlags, setSecretFlags] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const [backups, setBackups] = useState<BackupArchiveItem[]>([]);
+  const [backupLogs, setBackupLogs] = useState<BackupOperationLogItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingBackups, setLoadingBackups] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState<'logo' | 'signature' | 'stamp' | null>(null);
+  const [assetVersions, setAssetVersions] = useState<Record<'logo' | 'signature' | 'stamp', number>>({
+    logo: Date.now(),
+    signature: Date.now(),
+    stamp: Date.now(),
+  });
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error') => {
+    setToast({ message, type });
+  }, []);
+
+  const fetchSettings = useCallback(async () => {
     try {
-      const [setRes, bkpRes] = await Promise.all([
-        api.get('/settings'),
-        api.get('/backups'),
-      ]);
-      setSettings(setRes.data.data);
-      setBackups(bkpRes.data.data);
-    } catch (err) {
-      console.error(err);
+      const res = await api.get('/settings');
+      const data = res.data.data || {};
+      setSettings(data);
+      setInitialSettings(data);
+      setSecretFlags(res.data.secretFlags || {});
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || 'Failed to load system settings', 'error');
+    }
+  }, [showToast]);
+
+  const fetchBackups = useCallback(async () => {
+    if (!hasPermission('SETTINGS_BACKUPS', 'view')) return;
+    setLoadingBackups(true);
+    try {
+      const res = await api.get('/backups');
+      setBackups(res.data.data || []);
+      setBackupLogs(res.data.logs || []);
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || 'Failed to load backups', 'error');
     } finally {
+      setLoadingBackups(false);
+    }
+  }, [hasPermission, showToast]);
+
+  useEffect(() => {
+    const loadAll = async () => {
+      setLoading(true);
+      await fetchSettings();
+      if (hasPermission('SETTINGS_BACKUPS', 'view')) {
+        await fetchBackups();
+      }
       setLoading(false);
+    };
+    loadAll();
+  }, [fetchSettings, fetchBackups, hasPermission]);
+
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, activeTab]);
+
+  const dirtyKeys = useMemo(() => {
+    const keys = new Set([...Object.keys(settings), ...Object.keys(initialSettings)]);
+    const changed: string[] = [];
+    for (const k of keys) {
+      if ((settings[k] ?? '') !== (initialSettings[k] ?? '')) {
+        changed.push(k);
+      }
+    }
+    return changed;
+  }, [settings, initialSettings]);
+
+  const hasUnsavedChanges = dirtyKeys.length > 0;
+
+  // Browser navigation / tab close warning when unsaved changes exist
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasUnsavedChanges) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  const handleChange = (key: string, value: string) => {
+    setSettings((prev) => ({ ...prev, [key]: value }));
+    if (errors[key]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   };
 
-  useEffect(() => {
-    fetchSettingsAndBackups();
-  }, []);
-
-  const handleChange = (key: string, val: string) => {
-    setSettings((prev) => ({ ...prev, [key]: val }));
+  const handleBatchChange = (patch: Record<string, string>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      Object.keys(patch).forEach((k) => delete next[k]);
+      return next;
+    });
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleDiscardChanges = () => {
+    setSettings(initialSettings);
+    setErrors({});
+    showToast('Unsaved changes discarded', 'success');
+  };
+
+  const handleSave = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+
+    const validationErrors = validateSettingsForm(settings);
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      const firstError = Object.values(validationErrors)[0];
+      showToast(firstError, 'error');
+      return;
+    }
+
+    // Only submit keys permitted for the user's role
+    const payload: Record<string, string> = {};
+    for (const key of dirtyKeys) {
+      const modKey = getModuleForSettingKey(key);
+      const canSaveKey =
+        modKey === 'SETTINGS_BACKUPS'
+          ? hasPermission(modKey, 'manage') || hasPermission(modKey, 'edit')
+          : hasPermission(modKey, 'edit');
+      if (canSaveKey) {
+        payload[key] = settings[key] ?? '';
+      }
+    }
+
+    if (Object.keys(payload).length === 0) {
+      showToast('No permitted configuration changes to save.', 'error');
+      return;
+    }
+
     setSaving(true);
     try {
-      await api.put('/settings', settings);
-      alert('System settings saved successfully!');
+      const res = await api.put('/settings', payload);
+      const updated = res.data.data || settings;
+      setSettings(updated);
+      setInitialSettings(updated);
+      if (res.data.secretFlags) setSecretFlags(res.data.secretFlags);
+      setErrors({});
+      showToast('System settings saved successfully!', 'success');
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to save settings');
+      const serverErrors = err?.response?.data?.errors;
+      if (serverErrors && typeof serverErrors === 'object') {
+        setErrors(serverErrors);
+      }
+      showToast(err?.response?.data?.message || 'Failed to save settings', 'error');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleCreateBackup = async () => {
-    setIsBackingUp(true);
+  const handleUploadAsset = async (assetType: 'logo' | 'signature' | 'stamp', file: File) => {
+    setUploadingAsset(assetType);
     try {
-      const res = await api.post('/backups');
-      alert(`Database backup created: ${res.data.data.filename}`);
-      fetchSettingsAndBackups();
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await api.post(`/settings/brand-assets/${assetType}`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      const keyMap = {
+        logo: 'COMPANY_LOGO_PATH',
+        signature: 'COMPANY_SIGNATURE_PATH',
+        stamp: 'COMPANY_STAMP_PATH',
+      } as const;
+      const key = keyMap[assetType];
+      const fname = res.data.data.filename;
+
+      setSettings((prev) => ({ ...prev, [key]: fname }));
+      setInitialSettings((prev) => ({ ...prev, [key]: fname }));
+      setAssetVersions((prev) => ({ ...prev, [assetType]: Date.now() }));
+      showToast(res.data.message || `${assetType} uploaded successfully`, 'success');
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Backup creation failed');
+      showToast(err?.response?.data?.message || `Failed to upload ${assetType}`, 'error');
     } finally {
-      setIsBackingUp(false);
+      setUploadingAsset(null);
+    }
+  };
+
+  const handleDeleteAsset = async (assetType: 'logo' | 'signature' | 'stamp') => {
+    try {
+      await api.delete(`/settings/brand-assets/${assetType}`);
+      const keyMap = {
+        logo: 'COMPANY_LOGO_PATH',
+        signature: 'COMPANY_SIGNATURE_PATH',
+        stamp: 'COMPANY_STAMP_PATH',
+      } as const;
+      const key = keyMap[assetType];
+
+      setSettings((prev) => ({ ...prev, [key]: '' }));
+      setInitialSettings((prev) => ({ ...prev, [key]: '' }));
+      setAssetVersions((prev) => ({ ...prev, [assetType]: Date.now() }));
+      showToast(`${assetType} removed`, 'success');
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || `Failed to remove ${assetType}`, 'error');
     }
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-xs text-slate-400">Loading system settings...</div>;
+    return (
+      <div className="p-12 text-center">
+        <Loader2 className="w-6 h-6 animate-spin text-brand-600 mx-auto mb-2" />
+        <p className="text-xs text-slate-500 font-medium">Loading enterprise system configuration...</p>
+      </div>
+    );
   }
 
+  const currentTabConfig = visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0];
+  const currentModKey = currentTabConfig?.moduleKey;
+  const canViewCurrent = currentModKey ? hasPermission(currentModKey, 'view') : false;
+  const canEditCurrent = currentModKey
+    ? currentModKey === 'SETTINGS_BACKUPS'
+      ? hasPermission(currentModKey, 'manage') || hasPermission(currentModKey, 'edit')
+      : hasPermission(currentModKey, 'edit')
+    : false;
+  const canCreateCurrent = currentModKey ? hasPermission(currentModKey, 'create') : false;
+  const canDeleteCurrent = currentModKey ? hasPermission(currentModKey, 'delete') : false;
+  const canExportCurrent = currentModKey ? hasPermission(currentModKey, 'export') : false;
+  const canManageCurrent = currentModKey ? hasPermission(currentModKey, 'manage') : false;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <div>
-          <h1 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-            <span>System Configuration & Operational Settings</span>
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">Company branding, tax rules, messaging credentials, and backup strategy</p>
-        </div>
-
-        <button
-          onClick={handleCreateBackup}
-          disabled={isBackingUp}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition disabled:opacity-50"
-        >
-          <Database className="w-4 h-4" />
-          <span>{isBackingUp ? 'Backing Up...' : 'Trigger Database Backup Now'}</span>
-        </button>
-      </div>
-
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* Brand & Corporate Profile */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-            <Building className="w-4 h-4 text-brand-600" />
-            <h3 className="text-sm font-bold text-slate-900">Corporate Identity & Brand Assets</h3>
+    <div className="space-y-6 pb-10">
+      {/* Top Enterprise Header */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-navy-900 text-accent-cyan flex items-center justify-center shrink-0 shadow-sm">
+            <Settings className="w-5 h-5" />
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Company Name</label>
-              <input
-                type="text"
-                value={settings['COMPANY_NAME'] || ''}
-                onChange={(e) => handleChange('COMPANY_NAME', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-bold"
-              />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+                System Configuration &amp; Backup Center
+              </h1>
+              <span
+                className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  isSuperAdmin
+                    ? 'bg-brand-50 text-brand-700 border-brand-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                {isSuperAdmin ? 'Super Admin Full Access' : `${user?.role?.replace(/_/g, ' ')} Policy Applied`}
+              </span>
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Company Tagline</label>
-              <input
-                type="text"
-                value={settings['COMPANY_TAGLINE'] || ''}
-                onChange={(e) => handleChange('COMPANY_TAGLINE', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Official Website</label>
-              <input
-                type="text"
-                value={settings['COMPANY_WEBSITE'] || ''}
-                onChange={(e) => handleChange('COMPANY_WEBSITE', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">CRM Application URL</label>
-              <input
-                type="text"
-                value={settings['CRM_PORTAL_URL'] || ''}
-                onChange={(e) => handleChange('CRM_PORTAL_URL', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Email</label>
-              <input
-                type="email"
-                value={settings['COMPANY_EMAIL'] || ''}
-                onChange={(e) => handleChange('COMPANY_EMAIL', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Phone</label>
-              <input
-                type="text"
-                value={settings['COMPANY_PHONE'] || ''}
-                onChange={(e) => handleChange('COMPANY_PHONE', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Enterprise branding, GST &amp; banking rules, encrypted cloud integrations, automated backups, and security monitoring
+            </p>
           </div>
         </div>
 
-        {/* GST & Financial Banking Details */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-slate-900">GST Registration & Bank Settlement Information</h3>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Company GSTIN</label>
-              <input
-                type="text"
-                value={settings['COMPANY_GSTIN'] || ''}
-                onChange={(e) => handleChange('COMPANY_GSTIN', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Company PAN</label>
-              <input
-                type="text"
-                value={settings['COMPANY_PAN'] || ''}
-                onChange={(e) => handleChange('COMPANY_PAN', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Default GST Rate (%)</label>
-              <input
-                type="number"
-                value={settings['DEFAULT_GST_RATE'] || '18'}
-                onChange={(e) => handleChange('DEFAULT_GST_RATE', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Settlement Bank Name</label>
-              <input
-                type="text"
-                value={settings['BANK_NAME'] || ''}
-                onChange={(e) => handleChange('BANK_NAME', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Bank Account Number</label>
-              <input
-                type="text"
-                value={settings['BANK_ACCOUNT_NUMBER'] || ''}
-                onChange={(e) => handleChange('BANK_ACCOUNT_NUMBER', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Bank IFSC Code</label>
-              <input
-                type="text"
-                value={settings['BANK_IFSC'] || ''}
-                onChange={(e) => handleChange('BANK_IFSC', e.target.value)}
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono font-bold"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* WhatsApp Business Cloud API */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-            <Key className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-sm font-bold text-slate-900">Official WhatsApp Business Cloud API Credentials</h3>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Phone Number ID</label>
-              <input
-                type="text"
-                value={settings['WHATSAPP_PHONE_ID'] || ''}
-                onChange={(e) => handleChange('WHATSAPP_PHONE_ID', e.target.value)}
-                placeholder="From Meta Developer App"
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Business Account ID (WABA)</label>
-              <input
-                type="text"
-                value={settings['WHATSAPP_WABA_ID'] || ''}
-                onChange={(e) => handleChange('WHATSAPP_WABA_ID', e.target.value)}
-                placeholder="WABA ID"
-                className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:border-brand-500 font-mono"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {hasUnsavedChanges && (
+            <button
+              type="button"
+              onClick={handleDiscardChanges}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Discard ({dirtyKeys.length})</span>
+            </button>
+          )}
           <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md transition disabled:opacity-50"
+            type="button"
+            onClick={() => handleSave()}
+            disabled={saving || !hasUnsavedChanges || !canEditCurrent}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md shadow-brand-500/20 transition disabled:opacity-50"
           >
-            <Save className="w-4 h-4" />
-            <span>{saving ? 'Saving System Changes...' : 'Save Configuration Changes'}</span>
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>{saving ? 'Saving Changes...' : 'Save Changes'}</span>
           </button>
         </div>
-      </form>
+      </div>
 
-      {/* Backup Archives Section */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">Database Snapshot & Recovery Archives</h3>
-            <p className="text-[11px] text-slate-500">Automated relational backups of leads, clients, invoices and audit trails</p>
+      {/* Unsaved Changes Warning Banner */}
+      {hasUnsavedChanges && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              You have <strong>{dirtyKeys.length} unsaved configuration change(s)</strong>. Save changes before leaving this page.
+            </span>
           </div>
-          <span className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold">
-            {backups.length} Archived
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDiscardChanges}
+              className="px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 rounded-lg"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg"
+            >
+              Save Now
+            </button>
+          </div>
         </div>
+      )}
 
-        <div className="divide-y divide-slate-100 text-xs">
-          {backups.length === 0 ? (
-            <p className="text-slate-400 py-3">No backups generated yet. Click "Trigger Database Backup Now" above.</p>
-          ) : (
-            backups.map((bkp, i) => (
-              <div key={i} className="py-2.5 flex items-center justify-between">
-                <div>
-                  <p className="font-mono font-bold text-slate-800">{bkp.filename}</p>
-                  <p className="text-[10px] text-slate-400">{new Date(bkp.createdAt).toLocaleString()}</p>
+      {/* Responsive Tab Navigation + Content Grid */}
+      {visibleTabs.length === 0 ? (
+        <div className="bg-white p-10 rounded-2xl border border-slate-200 shadow-sm text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h3 className="text-sm font-extrabold text-slate-900">Access Restricted</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Your role does not currently have View Access to any System Configuration &amp; Backup Center sections. Contact your Super Admin to update Role Access Policies.
+          </p>
+        </div>
+      ) : (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Sidebar Section Switcher (filtered dynamically by RBAC View permission) */}
+        <aside className="lg:col-span-3 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-sm flex lg:flex-col gap-1 overflow-x-auto">
+          {visibleTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            const tabEditable =
+              tab.moduleKey === 'SETTINGS_BACKUPS'
+                ? hasPermission(tab.moduleKey, 'manage') || hasPermission(tab.moduleKey, 'edit')
+                : hasPermission(tab.moduleKey, 'edit');
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-left transition shrink-0 lg:w-full ${
+                  isActive
+                    ? 'bg-brand-600 text-white shadow-md shadow-brand-500/20'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold truncate">{tab.label}</p>
+                    <p className={`text-[10px] truncate hidden lg:block ${isActive ? 'text-brand-100' : 'text-slate-400'}`}>
+                      {tab.description}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] text-slate-500 font-mono">
-                    {(bkp.sizeBytes / 1024).toFixed(1)} KB
+                {!tabEditable && (
+                  <span
+                    title="Read-only View Access"
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    View
                   </span>
-                  <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded border border-emerald-200">
-                    Verified
-                  </span>
-                </div>
-              </div>
-            ))
+                )}
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Active Panel Content */}
+        <div className="lg:col-span-9 min-w-0 space-y-4">
+          {canViewCurrent && !canEditCurrent && (
+            <div className="bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-700 flex items-center gap-2">
+              <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>
+                <strong>Read-Only View Access:</strong> Your role can inspect <strong>{currentTabConfig?.label}</strong>, while editing and saving are disabled by Role Access Policy.
+              </span>
+            </div>
+          )}
+
+          {activeTab === 'branding' && (
+            <BrandingTab
+              settings={settings}
+              errors={errors}
+              assetVersions={assetVersions}
+              uploadingAsset={uploadingAsset}
+              canEdit={canEditCurrent}
+              canDelete={canDeleteCurrent}
+              onChange={handleChange}
+              onUploadAsset={handleUploadAsset}
+              onDeleteAsset={handleDeleteAsset}
+            />
+          )}
+          {activeTab === 'gst' && (
+            <GstBankingTab
+              settings={settings}
+              errors={errors}
+              canEdit={canEditCurrent}
+              onChange={handleChange}
+              onBatchChange={handleBatchChange}
+            />
+          )}
+          {activeTab === 'whatsapp' && (
+            <WhatsAppTab
+              settings={settings}
+              secretFlags={secretFlags}
+              canEdit={canEditCurrent}
+              canManage={canManageCurrent}
+              onChange={handleChange}
+              onToast={showToast}
+              onReloadSettings={fetchSettings}
+            />
+          )}
+          {activeTab === 'email' && (
+            <EmailNotificationsTab
+              settings={settings}
+              errors={errors}
+              secretFlags={secretFlags}
+              canEdit={canEditCurrent}
+              canManage={canManageCurrent}
+              onChange={handleChange}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'backups' && (
+            <BackupRecoveryTab
+              settings={settings}
+              errors={errors}
+              backups={backups}
+              backupLogs={backupLogs}
+              loadingBackups={loadingBackups}
+              canCreate={canCreateCurrent}
+              canDelete={canDeleteCurrent}
+              canExport={canExportCurrent}
+              canManage={canManageCurrent}
+              onChange={handleChange}
+              onRefreshBackups={fetchBackups}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'security' && (
+            <SecurityMonitoringTab
+              settings={settings}
+              canEdit={canEditCurrent}
+              canManage={canManageCurrent}
+              onChange={handleChange}
+              onToast={showToast}
+            />
           )}
         </div>
       </div>
+      )}
+
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </div>
   );
 };

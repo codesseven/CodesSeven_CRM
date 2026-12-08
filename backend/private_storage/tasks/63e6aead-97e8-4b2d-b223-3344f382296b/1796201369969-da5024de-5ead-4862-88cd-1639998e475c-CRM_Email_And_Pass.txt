@@ -1,0 +1,23 @@
+Super Admin 
+Email-admin@codesseven.com
+password-Password@123
+
+Operations Admin
+Email-operations@codesseven.com
+password-Password@123
+
+Sales Manager
+Email-sales@codesseven.com
+Password-Password@123
+
+Sales Executive
+Email-employee@codesseven.com;
+Password-Password@123
+
+Account and Finance
+Email-accounts@codesseven.com
+Password-Password@123
+
+Client Portal
+Email-client.sayaji@codesseven.com
+Password-Password@123

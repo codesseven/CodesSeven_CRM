@@ -117,3 +117,102 @@ export const downloadEntityExport = async (
     alert('Failed to download export file.');
   }
 };
+
+/**
+ * Authenticated PDF download using Axios + JWT interceptor (never opens unauthenticated tabs).
+ */
+export const downloadAuthenticatedPdf = async (
+  endpoint: string,
+  fallbackFilename: string,
+  method: 'post' | 'get' = 'post'
+): Promise<string> => {
+  try {
+    const response =
+      method === 'get'
+        ? await api.get(endpoint, {
+            responseType: 'blob',
+            headers: { Accept: 'application/pdf' },
+          })
+        : await api.post(
+            endpoint,
+            {},
+            {
+              responseType: 'blob',
+              headers: { Accept: 'application/pdf' },
+            }
+          );
+
+    const contentType = (response.headers?.['content-type'] || response.data?.type || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const text = await (response.data as Blob).text();
+      let parsedMsg = 'Failed to download PDF';
+      try {
+        const parsed = JSON.parse(text);
+        parsedMsg = parsed.message || parsedMsg;
+      } catch {
+        if (text) parsedMsg = text;
+      }
+      throw new Error(parsedMsg);
+    }
+
+    let filename = fallbackFilename;
+    const disposition = response.headers?.['content-disposition'];
+    if (disposition && disposition.indexOf('filename=') !== -1) {
+      const match = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
+      if (match?.[1]) {
+        filename = match[1].replace(/['"]/g, '');
+      }
+    }
+
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
+
+    return filename;
+  } catch (error: any) {
+    let message = error?.message || 'Failed to download invoice PDF';
+    if (error?.response?.data instanceof Blob) {
+      try {
+        const text = await error.response.data.text();
+        const parsed = JSON.parse(text);
+        if (parsed?.message) message = parsed.message;
+      } catch {
+        // Ignore parse error; fallback to status message
+      }
+    } else if (error?.response?.data?.message) {
+      message = error.response.data.message;
+    }
+    throw new Error(message);
+  }
+};
+
+/**
+ * Fetch an authenticated PDF Blob and open it in a print-ready preview tab.
+ */
+export const printAuthenticatedPdf = async (endpoint: string): Promise<void> => {
+  const response = await api.post(
+    endpoint,
+    {},
+    { responseType: 'blob', headers: { Accept: 'application/pdf' } }
+  );
+  const blob = new Blob([response.data], { type: 'application/pdf' });
+  const blobUrl = window.URL.createObjectURL(blob);
+  const printWin = window.open(blobUrl, '_blank');
+  if (printWin) {
+    printWin.addEventListener('load', () => {
+      try {
+        printWin.focus();
+        printWin.print();
+      } catch {
+        // Ignore cross-browser print focus restrictions
+      }
+    });
+  }
+  setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60000);
+};

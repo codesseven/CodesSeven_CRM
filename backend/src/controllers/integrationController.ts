@@ -8,12 +8,12 @@ export class IntegrationController {
   /**
    * WhatsApp Webhook Verification GET
    */
-  static verifyWhatsAppWebhook(req: Request, res: Response): void {
+  static async verifyWhatsAppWebhook(req: Request, res: Response): Promise<void> {
     const mode = req.query['hub.mode'] as string;
     const token = req.query['hub.verify_token'] as string;
     const challenge = req.query['hub.challenge'] as string;
 
-    const verification = WhatsAppService.verifyWebhook(mode, token, challenge);
+    const verification = await WhatsAppService.verifyWebhook(mode, token, challenge);
     if (verification.valid) {
       res.status(200).send(verification.challenge);
     } else {
@@ -67,12 +67,11 @@ export class IntegrationController {
         return;
       }
 
-      const result = await EmailService.sendEmail({
-        to,
-        subject: 'CodesSeven Technologies - Live CRM Email Integration Test',
-        htmlContent: '<p>This is a verified test email sent from the CodesSeven CRM platform.</p>',
-        userId: req.user!.userId,
-      });
+      const result = await EmailService.testSmtpConnection(String(to).trim(), req.user!.userId);
+      if (!result.success) {
+        res.status(400).json(result);
+        return;
+      }
 
       res.json(result);
     } catch (error: any) {

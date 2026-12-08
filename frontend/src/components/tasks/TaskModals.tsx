@@ -1,25 +1,27 @@
-import React, { useState } from 'react';
-import { Task, Priority } from '../../types';
+import React, { useState, useMemo } from 'react';
+import { Task, Priority, TaskChecklistItem, TaskAssignment } from '../../types';
 import api from '../../services/api';
+import { MultiEmployeeSelect } from './MultiEmployeeSelect';
+import { StagedFilesDropzone, TaskAttachmentGallery } from './TaskAttachmentSection';
 import {
   X,
   CheckCircle2,
-  AlertTriangle,
   Clock,
   User,
+  Users,
   FolderGit2,
   Paperclip,
   Send,
   Trash2,
   Edit,
   ShieldCheck,
-  Building2,
-  Calendar,
   AlertCircle,
-  FileText,
   Check,
   RotateCcw,
-  Plus
+  Plus,
+  ListChecks,
+  Tag,
+  MessageSquare,
 } from 'lucide-react';
 
 export interface StaffOption {
@@ -38,12 +40,60 @@ export interface ProjectOption {
   status: string;
 }
 
+export const TASK_CATEGORY_OPTIONS = [
+  { value: 'DEVELOPMENT', label: 'Development' },
+  { value: 'BUG_FIX', label: 'Bug Fix' },
+  { value: 'TESTING', label: 'Testing' },
+  { value: 'DESIGN', label: 'Design' },
+  { value: 'DOCUMENTATION', label: 'Documentation' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+export function formatCategoryLabel(cat?: string): string {
+  const found = TASK_CATEGORY_OPTIONS.find((c) => c.value === cat);
+  return found ? found.label : cat || 'Other';
+}
+
+function getAssignmentStatusBadge(status: string) {
+  switch (status) {
+    case 'COMPLETED':
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+          Completed
+        </span>
+      );
+    case 'REVIEW':
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800 border border-purple-200">
+          Review
+        </span>
+      );
+    case 'IN_PROGRESS':
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200">
+          In Progress
+        </span>
+      );
+    case 'TODO':
+    default:
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">
+          Pending
+        </span>
+      );
+  }
+}
+
 // ─────────────────────────────────────────────────────────────
 // 1. CREATE / EDIT TASK MODAL
 // ─────────────────────────────────────────────────────────────
 interface CreateEditTaskModalProps {
   task: Task | null;
   isAdmin: boolean;
+  canAssignTeam?: boolean;
+  defaultProjectId?: string;
+  milestonesList?: { id: string; title: string }[];
+  projectTasksList?: { id: string; taskId: string; title: string }[];
   currentUserId?: string;
   staffList: StaffOption[];
   projectsList: ProjectOption[];
@@ -55,6 +105,10 @@ interface CreateEditTaskModalProps {
 export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
   task,
   isAdmin,
+  canAssignTeam,
+  defaultProjectId,
+  milestonesList = [],
+  projectTasksList = [],
   currentUserId,
   staffList,
   projectsList,
@@ -63,50 +117,133 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
   onError,
 }) => {
   const isEditing = !!task;
+  const allowAssignMulti = canAssignTeam ?? isAdmin;
+
+  const initialAssigneeIds = useMemo(() => {
+    if (task?.assignments && task.assignments.length > 0) {
+      return Array.from(new Set(task.assignments.map((a) => a.userId)));
+    }
+    if (task?.assignedToId || task?.assignedTo?.id) {
+      return [task.assignedToId || task.assignedTo.id];
+    }
+    if (!allowAssignMulti && currentUserId) return [currentUserId];
+    return [];
+  }, [task, allowAssignMulti, currentUserId]);
 
   const [formData, setFormData] = useState({
     title: task?.title || '',
     description: task?.description || '',
-    projectId: task?.projectId || task?.project?.id || '',
-    assignedToId: task?.assignedToId || task?.assignedTo?.id || (isAdmin ? (staffList[0]?.id || '') : currentUserId || ''),
+    category: task?.category || 'DEVELOPMENT',
+    projectId: task?.projectId || task?.project?.id || defaultProjectId || '',
+    milestoneId: task?.milestoneId || '',
+    dependsOnTaskId: task?.dependsOnTaskId || '',
     priority: task?.priority || 'MEDIUM',
     status: task?.status || 'TODO',
     startDate: task?.startDate ? task.startDate.split('T')[0] : new Date().toISOString().split('T')[0],
     dueDate: task?.dueDate ? task.dueDate.split('T')[0] : '',
     attachments: task?.attachments ? String(task.attachments) : '',
+    internalRemarks: task?.internalRemarks || '',
   });
 
+  const [selectedAssigneeIds, setSelectedAssigneeIds] = useState<string[]>(initialAssigneeIds);
+  const [checklist, setChecklist] = useState<TaskChecklistItem[]>(
+    Array.isArray(task?.checklist) ? task!.checklist! : []
+  );
+  const [newChecklistText, setNewChecklistText] = useState('');
+  const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const handleAddChecklistItem = () => {
+    const trimmed = newChecklistText.trim();
+    if (!trimmed) return;
+    setChecklist((prev) => [
+      ...prev,
+      { id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: trimmed, completed: false },
+    ]);
+    setNewChecklistText('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     if (!formData.title.trim()) {
       onError('Task title is required');
       return;
     }
 
+    if (allowAssignMulti && selectedAssigneeIds.length === 0) {
+      onError('Please select at least one employee to assign this task.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const payload: any = {
-        title: formData.title.trim(),
-        description: formData.description.trim() || null,
-        projectId: formData.projectId || null,
-        priority: formData.priority,
-        status: formData.status,
-        startDate: formData.startDate ? new Date(formData.startDate).toISOString() : null,
-        dueDate: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
-        attachments: formData.attachments.trim() || null,
-      };
-
-      if (isAdmin) {
-        payload.assignedToId = formData.assignedToId;
-      }
-
       if (isEditing && task) {
+        const payload: any = {
+          title: formData.title.trim(),
+          description: formData.description.trim() || null,
+          category: formData.category,
+          projectId: formData.projectId || null,
+          milestoneId: formData.milestoneId || null,
+          dependsOnTaskId: formData.dependsOnTaskId || null,
+          priority: formData.priority,
+          status: formData.status,
+          startDate: formData.startDate ? new Date(formData.startDate).toISOString() : null,
+          dueDate: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
+          attachments: formData.attachments.trim() || null,
+          internalRemarks: formData.internalRemarks.trim() || null,
+          checklist,
+        };
+
+        if (allowAssignMulti) {
+          payload.assignedToIds = selectedAssigneeIds;
+        }
+
         await api.put(`/tasks/${task.id}`, payload);
+
+        if (stagedFiles.length > 0) {
+          const fd = new FormData();
+          stagedFiles.forEach((f) => fd.append('files', f));
+          await api.post(`/tasks/${task.id}/attachments`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            onUploadProgress: (evt) => {
+              if (evt.total) setUploadProgress(Math.round((evt.loaded / evt.total) * 100));
+            },
+          });
+        }
+
         onSuccess(`Task ${task.taskId} updated successfully`);
       } else {
-        const res = await api.post('/tasks', payload);
+        const fd = new FormData();
+        fd.append('title', formData.title.trim());
+        if (formData.description.trim()) fd.append('description', formData.description.trim());
+        fd.append('category', formData.category);
+        if (formData.projectId) fd.append('projectId', formData.projectId);
+        if (formData.milestoneId) fd.append('milestoneId', formData.milestoneId);
+        if (formData.dependsOnTaskId) fd.append('dependsOnTaskId', formData.dependsOnTaskId);
+        fd.append('priority', formData.priority);
+        fd.append('status', formData.status);
+        if (formData.startDate) fd.append('startDate', new Date(formData.startDate).toISOString());
+        if (formData.dueDate) fd.append('dueDate', new Date(formData.dueDate).toISOString());
+        if (formData.attachments.trim()) fd.append('attachments', formData.attachments.trim());
+        if (formData.internalRemarks.trim()) fd.append('internalRemarks', formData.internalRemarks.trim());
+        if (checklist.length > 0) fd.append('checklist', JSON.stringify(checklist));
+        if (allowAssignMulti) {
+          fd.append('assignedToIds', JSON.stringify(selectedAssigneeIds));
+        }
+
+        stagedFiles.forEach((file) => fd.append('files', file));
+
+        const res = await api.post('/tasks', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          onUploadProgress: (evt) => {
+            if (evt.total && stagedFiles.length > 0) {
+              setUploadProgress(Math.round((evt.loaded / evt.total) * 100));
+            }
+          },
+        });
         onSuccess(res.data.message || 'New task created successfully');
       }
       onClose();
@@ -114,12 +251,13 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
       onError(err?.response?.data?.message || 'Failed to save task');
     } finally {
       setSubmitting(false);
+      setUploadProgress(null);
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-brand-50 border border-brand-200 text-brand-700 flex items-center justify-center font-bold text-sm">
@@ -130,7 +268,9 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
                 {isEditing ? `Edit Task ${task?.taskId}` : 'Create New Task'}
               </h3>
               <p className="text-[11px] text-slate-500">
-                {isEditing ? 'Update operational deliverables and status' : 'Assign task with deadlines to team employees'}
+                {isEditing
+                  ? 'Update deliverables, team assignments, and attachments'
+                  : 'Assign task to one or multiple employees with deadlines & attachments'}
               </p>
             </div>
           </div>
@@ -139,7 +279,7 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {/* Task Title */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -150,7 +290,7 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
               required
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-              placeholder="e.g. Implement Payment Gateway Webhook Verification"
+              placeholder="e.g. Develop CRM Dashboard & Analytics Integration"
               className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
             />
           </div>
@@ -162,14 +302,13 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
               rows={3}
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              placeholder="Detailed acceptance criteria, instructions, or deliverables..."
+              placeholder="Detailed acceptance criteria, scope of work, or technical deliverables..."
               className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
             />
           </div>
 
-          {/* Project & Assignee Grid */}
+          {/* Select Project & Task Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Select Project */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Select Project</label>
               <select
@@ -186,32 +325,82 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
               </select>
             </div>
 
-            {/* Assign To (Employee dropdown) */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Assign To {isAdmin && <span className="text-rose-500">*</span>}
-              </label>
-              {isAdmin ? (
-                <select
-                  required
-                  value={formData.assignedToId}
-                  onChange={(e) => setFormData({ ...formData, assignedToId: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 bg-white"
-                >
-                  <option value="">Select Employee...</option>
-                  {staffList.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.employeeId || s.role})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 text-slate-600 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Assigned to yourself (Employee role)</span>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Task Category</label>
+              <select
+                value={formData.category}
+                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 bg-white font-semibold"
+              >
+                {TASK_CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Optional Milestone & Task Dependency Links */}
+          {(milestonesList.length > 0 || projectTasksList.length > 0) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {milestonesList.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Link to Milestone</label>
+                  <select
+                    value={formData.milestoneId}
+                    onChange={(e) => setFormData({ ...formData, milestoneId: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 bg-white"
+                  >
+                    <option value="">No specific milestone</option>
+                    {milestonesList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {projectTasksList.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Depends On Task</label>
+                  <select
+                    value={formData.dependsOnTaskId}
+                    onChange={(e) => setFormData({ ...formData, dependsOnTaskId: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 bg-white"
+                  >
+                    <option value="">No prerequisite dependency</option>
+                    {projectTasksList
+                      .filter((pt) => pt.id !== task?.id)
+                      .map((pt) => (
+                        <option key={pt.id} value={pt.id}>
+                          {pt.taskId} - {pt.title}
+                        </option>
+                      ))}
+                  </select>
                 </div>
               )}
             </div>
+          )}
+
+          {/* Multi-Employee Assignment */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Assign To Employees {allowAssignMulti && <span className="text-rose-500">*</span>}
+            </label>
+            {allowAssignMulti ? (
+              <MultiEmployeeSelect
+                staffList={staffList}
+                selectedIds={selectedAssigneeIds}
+                onChange={setSelectedAssigneeIds}
+                disabled={submitting}
+              />
+            ) : (
+              <div className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 text-slate-600 flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-slate-400" />
+                <span>Assigned to yourself (Employee role)</span>
+              </div>
+            )}
           </div>
 
           {/* Priority & Status */}
@@ -268,20 +457,119 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
             </div>
           </div>
 
-          {/* Attachments (Optional URL or File Name) */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Attachments / Deliverable Link (Optional)
-            </label>
-            <div className="relative">
+          {/* Optional Checklist / Subtasks */}
+          <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <ListChecks className="w-3.5 h-3.5 text-brand-600" />
+                <span>Checklist / Subtasks (Optional)</span>
+              </label>
+              <span className="text-[10px] font-bold text-slate-500">{checklist.length} items</span>
+            </div>
+
+            <div className="flex gap-2">
               <input
                 type="text"
-                value={formData.attachments}
-                onChange={(e) => setFormData({ ...formData, attachments: e.target.value })}
-                placeholder="e.g. https://github.com/CodesSeven/repo/pull/42 or file URL"
-                className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+                value={newChecklistText}
+                onChange={(e) => setNewChecklistText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddChecklistItem();
+                  }
+                }}
+                placeholder="Add a subtask or acceptance checklist item..."
+                className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:border-brand-500"
               />
-              <Paperclip className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <button
+                type="button"
+                onClick={handleAddChecklistItem}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+
+            {checklist.length > 0 && (
+              <div className="space-y-1.5 max-h-32 overflow-y-auto pt-1">
+                {checklist.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                  >
+                    <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={item.completed}
+                        onChange={() =>
+                          setChecklist((prev) =>
+                            prev.map((c) => (c.id === item.id ? { ...c, completed: !c.completed } : c))
+                          )
+                        }
+                        className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                      />
+                      <span className={`truncate ${item.completed ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                        {item.text}
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setChecklist((prev) => prev.filter((c) => c.id !== item.id))}
+                      className="text-slate-400 hover:text-rose-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Multiple File Upload Dropzone */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Task Attachments (Documents & Images)
+            </label>
+            <StagedFilesDropzone
+              files={stagedFiles}
+              onAddFiles={(added) => setStagedFiles((prev) => [...prev, ...added])}
+              onRemoveFile={(idx) => setStagedFiles((prev) => prev.filter((_, i) => i !== idx))}
+              onValidationError={onError}
+              uploadProgress={uploadProgress}
+              disabled={submitting}
+            />
+          </div>
+
+          {/* Deliverable Link & Internal Remarks */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Deliverable Link (Optional)
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={formData.attachments}
+                  onChange={(e) => setFormData({ ...formData, attachments: e.target.value })}
+                  placeholder="https://github.com/CodesSeven/repo/pull/42"
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+                />
+                <Paperclip className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Internal Remarks (Optional)
+              </label>
+              <input
+                type="text"
+                value={formData.internalRemarks}
+                onChange={(e) => setFormData({ ...formData, internalRemarks: e.target.value })}
+                placeholder="Coordination notes, sprint tag, or priority context..."
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+              />
             </div>
           </div>
 
@@ -290,6 +578,7 @@ export const CreateEditTaskModal: React.FC<CreateEditTaskModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              disabled={submitting}
               className="px-4 py-2 border border-slate-200 text-slate-600 text-xs font-bold rounded-xl hover:bg-slate-50 transition"
             >
               Cancel
@@ -316,6 +605,7 @@ interface ViewTaskModalProps {
   isAdmin: boolean;
   currentUserId?: string;
   onClose: () => void;
+  onTaskUpdated?: () => void;
   onEdit: (task: Task) => void;
   onProgress: (task: Task) => void;
   onReview: (task: Task) => void;
@@ -327,6 +617,7 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
   isAdmin,
   currentUserId,
   onClose,
+  onTaskUpdated,
   onEdit,
   onProgress,
   onReview,
@@ -335,12 +626,23 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
   const [task, setTask] = useState<Task | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [myStatus, setMyStatus] = useState<'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'COMPLETED'>('IN_PROGRESS');
+  const [myNotes, setMyNotes] = useState('');
+  const [savingMyProgress, setSavingMyProgress] = useState(false);
 
   const fetchTaskDetails = async () => {
     setLoading(true);
+    setInlineError(null);
     try {
       const res = await api.get(`/tasks/${taskId}`);
-      setTask(res.data.data);
+      const loaded: Task = res.data.data;
+      setTask(loaded);
+      const mine = loaded.assignments?.find((a) => a.userId === currentUserId);
+      if (mine) {
+        setMyStatus(mine.status === 'CANCELLED' ? 'TODO' : mine.status);
+        setMyNotes(mine.progressNotes || '');
+      }
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to retrieve task details or access forbidden');
     } finally {
@@ -381,18 +683,72 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
     );
   }
 
-  const isAssignedToMe = task.assignedTo?.id === currentUserId || task.assignedToId === currentUserId;
+  const assignments: TaskAssignment[] = task.assignments || [];
+  const isParticipant =
+    task.assignedTo?.id === currentUserId ||
+    task.assignedToId === currentUserId ||
+    assignments.some((a) => a.userId === currentUserId);
+
+  const completedCount = assignments.filter((a) => a.status === 'COMPLETED').length;
+  const overallProgress =
+    typeof task.progressPercent === 'number'
+      ? task.progressPercent
+      : assignments.length > 0
+      ? Math.round((completedCount / assignments.length) * 100)
+      : task.status === 'COMPLETED'
+      ? 100
+      : 0;
+
+  const handleSaveMyProgress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingMyProgress) return;
+    setSavingMyProgress(true);
+    setInlineError(null);
+    try {
+      await api.patch(`/tasks/${task.id}/my-progress`, {
+        status: myStatus,
+        progressNotes: myNotes.trim(),
+      });
+      await fetchTaskDetails();
+      onTaskUpdated?.();
+    } catch (err: any) {
+      setInlineError(err?.response?.data?.message || 'Failed to update progress');
+    } finally {
+      setSavingMyProgress(false);
+    }
+  };
+
+  const handleToggleChecklistItem = async (itemId: string) => {
+    if (!task.checklist || (!isParticipant && !isAdmin)) return;
+    const updatedChecklist = task.checklist.map((item) =>
+      item.id === itemId ? { ...item, completed: !item.completed } : item
+    );
+    setTask({ ...task, checklist: updatedChecklist });
+    try {
+      await api.put(`/tasks/${task.id}`, { checklist: updatedChecklist });
+      onTaskUpdated?.();
+    } catch (err: any) {
+      setInlineError(err?.response?.data?.message || 'Failed to update checklist');
+      fetchTaskDetails();
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-start justify-between pb-4 border-b border-slate-100 mb-4">
           <div>
-            <div className="flex items-center gap-2 mb-1.5">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
               <span className="font-mono text-xs font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
                 {task.taskId}
               </span>
+              {task.category && (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-1">
+                  <Tag className="w-2.5 h-2.5" />
+                  {formatCategoryLabel(task.category)}
+                </span>
+              )}
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
                   task.status === 'COMPLETED'
@@ -427,44 +783,169 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
           </button>
         </div>
 
-        {/* Task Core Metadata Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs mb-4">
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Assigned Employee</span>
-            <div className="font-bold text-slate-800 flex items-center gap-1.5 mt-0.5">
-              <div className="w-4 h-4 rounded-full bg-brand-600 text-white text-[9px] font-bold flex items-center justify-center">
-                {task.assignedTo?.name?.[0] || 'U'}
+        {inlineError && (
+          <div className="mb-3 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{inlineError}</span>
+          </div>
+        )}
+
+        {/* Task Core Metadata Grid & Overall Progress Bar */}
+        <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs mb-4 space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Assigned Team</span>
+              <div className="font-bold text-slate-800 flex items-center gap-1.5 mt-0.5">
+                <Users className="w-3.5 h-3.5 text-brand-600" />
+                <span>
+                  {assignments.length > 0
+                    ? `${assignments.length} Member${assignments.length > 1 ? 's' : ''}`
+                    : task.assignedTo?.name || 'Unassigned'}
+                </span>
               </div>
-              <span className="truncate">{task.assignedTo?.name || 'Unassigned'}</span>
+              <span className="text-[10px] text-slate-500">
+                {assignments.length > 0 ? `${completedCount}/${assignments.length} completed` : ''}
+              </span>
             </div>
-            <span className="text-[10px] text-slate-500 font-mono">{task.assignedTo?.employeeId || ''}</span>
+
+            <div>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Linked Project</span>
+              <p className="font-bold text-slate-800 mt-0.5 truncate">{task.project?.title || 'Standalone'}</p>
+              {task.project?.projectId && (
+                <span className="text-[10px] text-brand-700 font-mono">{task.project.projectId}</span>
+              )}
+            </div>
+
+            <div>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Start Date</span>
+              <p className="font-bold text-slate-800 mt-0.5">
+                {task.startDate ? new Date(task.startDate).toLocaleDateString() : 'Immediate'}
+              </p>
+            </div>
+
+            <div>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Deadline (Due Date)</span>
+              <p className="font-bold text-slate-800 mt-0.5 flex items-center gap-1">
+                <Clock className="w-3 h-3 text-slate-400" />
+                {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'No deadline'}
+              </p>
+            </div>
           </div>
 
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Linked Project</span>
-            <p className="font-bold text-slate-800 mt-0.5 truncate">{task.project?.title || 'Standalone'}</p>
-            {task.project?.projectId && (
-              <span className="text-[10px] text-brand-700 font-mono">{task.project.projectId}</span>
-            )}
-          </div>
-
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Start Date</span>
-            <p className="font-bold text-slate-800 mt-0.5">
-              {task.startDate ? new Date(task.startDate).toLocaleDateString() : 'Immediate'}
-            </p>
-          </div>
-
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Deadline (Due Date)</span>
-            <p className="font-bold text-slate-800 mt-0.5 flex items-center gap-1">
-              <Clock className="w-3 h-3 text-slate-400" />
-              {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'No deadline'}
-            </p>
+          <div className="pt-2 border-t border-slate-200/70">
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 mb-1">
+              <span>Overall Task Completion Progress</span>
+              <span className="text-brand-700">{overallProgress}%</span>
+            </div>
+            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  overallProgress === 100 ? 'bg-emerald-500' : 'bg-brand-600'
+                }`}
+                style={{ width: `${overallProgress}%` }}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Description */}
+        {/* Individual Employee Progress Breakdown */}
+        {assignments.length > 0 && (
+          <div className="mb-4">
+            <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-brand-600" />
+              <span>Employee-Wise Progress ({assignments.length})</span>
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {assignments.map((assign) => {
+                const isMe = assign.userId === currentUserId;
+                return (
+                  <div
+                    key={assign.id}
+                    className={`p-2.5 rounded-xl border text-xs ${
+                      isMe ? 'bg-brand-50/40 border-brand-200' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {assign.user?.name?.[0] || 'U'}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate flex items-center gap-1">
+                            <span>{assign.user?.name}</span>
+                            {isMe && (
+                              <span className="text-[9px] bg-brand-600 text-white px-1.5 rounded font-bold">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            {assign.user?.employeeId || assign.user?.role}
+                          </div>
+                        </div>
+                      </div>
+                      {getAssignmentStatusBadge(assign.status)}
+                    </div>
+                    {assign.progressNotes && (
+                      <p className="text-[11px] text-slate-600 mt-1.5 pl-8 italic">
+                        "{assign.progressNotes}"
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Inline Individual Progress Update (For Assigned Employee) */}
+        {isParticipant && (
+          <form
+            onSubmit={handleSaveMyProgress}
+            className="mb-4 p-3.5 bg-brand-50/50 border border-brand-200/80 rounded-xl space-y-2.5"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold text-brand-900">
+                Update My Individual Progress
+              </span>
+              <span className="text-[10px] text-brand-700 font-semibold">
+                {assignments.length > 1
+                  ? 'Updates only your assignment status; task completes when all assignees finish'
+                  : 'Updates your task execution status'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                value={myStatus}
+                onChange={(e) => setMyStatus(e.target.value as any)}
+                className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-bold text-slate-700"
+              >
+                <option value="TODO">Pending</option>
+                <option value="IN_PROGRESS">In Progress</option>
+                <option value="REVIEW">Review</option>
+                <option value="COMPLETED">Completed</option>
+              </select>
+              <input
+                type="text"
+                value={myNotes}
+                onChange={(e) => setMyNotes(e.target.value)}
+                placeholder="Progress remarks..."
+                className="sm:col-span-2 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingMyProgress}
+                className="px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-lg shadow-2xs disabled:opacity-50"
+              >
+                {savingMyProgress ? 'Updating...' : 'Save My Progress'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Description & Internal Remarks */}
         {task.description && (
           <div className="mb-4">
             <h4 className="text-xs font-bold text-slate-700 mb-1">Description & Requirements</h4>
@@ -474,18 +955,83 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
           </div>
         )}
 
-        {/* Deliverables / Attachments */}
+        {task.internalRemarks && (
+          <div className="mb-4 p-3 bg-amber-50/70 rounded-xl border border-amber-200/80 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-amber-900 mb-0.5">
+              <MessageSquare className="w-3.5 h-3.5 text-amber-600" />
+              <span>Internal Remarks</span>
+            </div>
+            <p className="text-amber-800">{task.internalRemarks}</p>
+          </div>
+        )}
+
+        {/* Interactive Checklist */}
+        {Array.isArray(task.checklist) && task.checklist.length > 0 && (
+          <div className="mb-4 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+            <div className="flex items-center justify-between mb-2">
+              <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
+                <ListChecks className="w-3.5 h-3.5 text-brand-600" />
+                <span>Checklist / Subtasks</span>
+              </h4>
+              <span className="text-[10px] font-bold text-slate-500">
+                {task.checklist.filter((c) => c.completed).length}/{task.checklist.length} Done
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {task.checklist.map((item) => (
+                <label
+                  key={item.id}
+                  className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={item.completed}
+                    disabled={!isParticipant && !isAdmin}
+                    onChange={() => handleToggleChecklistItem(item.id)}
+                    className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  <span className={item.completed ? 'line-through text-slate-400' : 'text-slate-700'}>
+                    {item.text}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Deliverable URL */}
         {task.attachments && (
           <div className="mb-4 p-3 bg-blue-50/50 rounded-xl border border-blue-200/60 text-xs">
             <div className="flex items-center gap-1.5 font-bold text-blue-900 mb-1">
               <Paperclip className="w-3.5 h-3.5 text-blue-600" />
-              <span>Deliverable / Attachment Reference</span>
+              <span>Deliverable / External Reference</span>
             </div>
             <p className="text-blue-800 font-mono text-[11px] break-all">{String(task.attachments)}</p>
           </div>
         )}
 
-        {/* Review Feedback Banner (if rejected or approved) */}
+        {/* Private File Attachments Section with Thumbnails, Preview & Upload */}
+        <div className="mb-4 pt-3 border-t border-slate-100">
+          <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+            <Paperclip className="w-3.5 h-3.5 text-brand-600" />
+            <span>Task Files & Attachments</span>
+            <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">
+              {task.taskAttachments?.length || 0}
+            </span>
+          </h4>
+          <TaskAttachmentGallery
+            taskId={task.id}
+            attachments={task.taskAttachments || []}
+            canUpload={isParticipant || isAdmin}
+            onUploaded={() => {
+              fetchTaskDetails();
+              onTaskUpdated?.();
+            }}
+            onError={(msg) => setInlineError(msg)}
+          />
+        </div>
+
+        {/* Review Feedback Banner */}
         {task.reviewFeedback && (
           <div className="mb-4 p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs">
             <div className="flex items-center gap-1.5 font-bold text-amber-900 mb-1">
@@ -505,7 +1051,7 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
                 {task.activities?.length || 0}
               </span>
             </h4>
-            {(isAssignedToMe || isAdmin) && (
+            {(isParticipant || isAdmin) && (
               <button
                 onClick={() => onProgress(task)}
                 className="text-xs text-brand-600 hover:text-brand-800 font-bold flex items-center gap-1"
@@ -552,8 +1098,7 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* If task is in REVIEW and user is Admin -> show Review button */}
-            {isAdmin && task.status === 'REVIEW' && (
+            {isAdmin && (task.status === 'REVIEW' || assignments.some((a) => a.status === 'REVIEW')) && (
               <button
                 onClick={() => onReview(task)}
                 className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5"
@@ -563,8 +1108,7 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
               </button>
             )}
 
-            {/* If assigned to me, show Progress/Submit button */}
-            {(isAssignedToMe || isAdmin) && task.status !== 'COMPLETED' && (
+            {(isParticipant || isAdmin) && task.status !== 'COMPLETED' && (
               <button
                 onClick={() => onProgress(task)}
                 className="px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5"
@@ -591,7 +1135,7 @@ export const ViewTaskModal: React.FC<ViewTaskModalProps> = ({
 };
 
 // ─────────────────────────────────────────────────────────────
-// 3. PROGRESS UPDATE & SUBMIT FOR REVIEW MODAL (Employee)
+// 3. PROGRESS UPDATE & SUBMIT FOR REVIEW MODAL (Individual / Employee)
 // ─────────────────────────────────────────────────────────────
 interface TaskProgressModalProps {
   task: Task;
@@ -608,7 +1152,7 @@ export const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
 }) => {
   const [remarks, setRemarks] = useState('');
   const [attachment, setAttachment] = useState('');
-  const [actionType, setActionType] = useState<'PROGRESS' | 'SUBMIT_REVIEW' | 'COMPLETE'>('PROGRESS');
+  const [actionType, setActionType] = useState<'PROGRESS' | 'IN_PROGRESS' | 'SUBMIT_REVIEW' | 'COMPLETE'>('PROGRESS');
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -625,13 +1169,19 @@ export const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
           remarks: remarks.trim(),
           attachment: attachment.trim() || undefined,
         });
-        onSuccess(`Work for ${task.taskId} submitted for Admin review.`);
+        onSuccess(`Your work for ${task.taskId} has been submitted for Admin review.`);
       } else if (actionType === 'COMPLETE') {
-        await api.put(`/tasks/${task.id}`, {
+        await api.patch(`/tasks/${task.id}/my-progress`, {
           status: 'COMPLETED',
-          completionRemarks: remarks.trim(),
+          progressNotes: remarks.trim(),
         });
-        onSuccess(`Task ${task.taskId} marked as completed.`);
+        onSuccess(`Your individual part of ${task.taskId} marked as completed.`);
+      } else if (actionType === 'IN_PROGRESS') {
+        await api.patch(`/tasks/${task.id}/my-progress`, {
+          status: 'IN_PROGRESS',
+          progressNotes: remarks.trim(),
+        });
+        onSuccess(`Your progress on ${task.taskId} updated to In Progress.`);
       } else {
         await api.post(`/tasks/${task.id}/activities`, {
           remarks: remarks.trim(),
@@ -662,25 +1212,35 @@ export const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          {/* Action Choice */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Action to Perform</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               <button
                 type="button"
                 onClick={() => setActionType('PROGRESS')}
-                className={`p-2 rounded-xl text-xs font-bold border text-center transition ${
+                className={`p-2 rounded-xl text-[11px] font-bold border text-center transition ${
                   actionType === 'PROGRESS'
                     ? 'border-brand-600 bg-brand-50 text-brand-700 shadow-xs'
                     : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                Progress Note
+                Add Note
+              </button>
+              <button
+                type="button"
+                onClick={() => setActionType('IN_PROGRESS')}
+                className={`p-2 rounded-xl text-[11px] font-bold border text-center transition ${
+                  actionType === 'IN_PROGRESS'
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-xs'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                In Progress
               </button>
               <button
                 type="button"
                 onClick={() => setActionType('SUBMIT_REVIEW')}
-                className={`p-2 rounded-xl text-xs font-bold border text-center transition ${
+                className={`p-2 rounded-xl text-[11px] font-bold border text-center transition ${
                   actionType === 'SUBMIT_REVIEW'
                     ? 'border-purple-600 bg-purple-50 text-purple-700 shadow-xs'
                     : 'border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -691,18 +1251,17 @@ export const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActionType('COMPLETE')}
-                className={`p-2 rounded-xl text-xs font-bold border text-center transition ${
+                className={`p-2 rounded-xl text-[11px] font-bold border text-center transition ${
                   actionType === 'COMPLETE'
                     ? 'border-emerald-600 bg-emerald-50 text-emerald-700 shadow-xs'
                     : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                Complete Task
+                Complete My Part
               </button>
             </div>
           </div>
 
-          {/* Remarks */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Remarks / Progress Summary <span className="text-rose-500">*</span>
@@ -712,15 +1271,14 @@ export const TaskProgressModal: React.FC<TaskProgressModalProps> = ({
               required
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
-              placeholder="e.g. Tested all webhook signatures, verified database transaction rollbacks..."
+              placeholder="e.g. Tested API endpoints, uploaded documentation..."
               className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
             />
           </div>
 
-          {/* Optional Attachment Reference */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
-              Deliverable URL / File Reference (Optional)
+              Deliverable URL / Reference (Optional)
             </label>
             <input
               type="text"
@@ -807,7 +1365,12 @@ export const TaskReviewModal: React.FC<TaskReviewModalProps> = ({
         </div>
 
         <div className="p-3 bg-purple-50/50 rounded-xl border border-purple-200/60 text-xs mb-4">
-          <p className="font-bold text-purple-900 mb-0.5">Submitted By: {task.assignedTo?.name}</p>
+          <p className="font-bold text-purple-900 mb-0.5">
+            Assignees:{' '}
+            {task.assignments && task.assignments.length > 0
+              ? task.assignments.map((a) => a.user.name).join(', ')
+              : task.assignedTo?.name}
+          </p>
           {task.completionRemarks && (
             <p className="text-purple-800 text-[11px] italic">"{task.completionRemarks}"</p>
           )}
@@ -899,7 +1462,7 @@ export const DeleteTaskDialog: React.FC<DeleteTaskDialogProps> = ({
         </div>
         <h3 className="text-sm font-extrabold text-slate-900 mb-1">Delete Task {task.taskId}?</h3>
         <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-          Are you sure you want to permanently delete "{task.title}"? All activity history will be removed.
+          Are you sure you want to permanently delete "{task.title}"? All assignments, attachments and activity history will be removed.
         </p>
 
         <div className="flex items-center justify-center gap-2">

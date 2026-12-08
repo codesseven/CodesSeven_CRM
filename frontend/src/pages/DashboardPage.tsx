@@ -37,7 +37,9 @@ import {
   Tag,
   Phone,
   MessageSquare,
-  CheckSquare
+  CheckSquare,
+  Bell,
+  FolderGit2
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { Link } from 'react-router-dom';
@@ -890,7 +892,7 @@ const DeleteConfirmDialog: React.FC<{
 };
 
 export const DashboardPage: React.FC = () => {
-  const { user, isEmployee, hasRole } = useAuth();
+  const { user, isEmployee, isAdmin, hasRole, hasPermission, refreshPermissions } = useAuth();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'SURVEILLANCE' | 'STAFF'>('OVERVIEW');
@@ -906,20 +908,49 @@ export const DashboardPage: React.FC = () => {
     setToast({ message, type });
   }, []);
 
+  const roleScope = data?.roleScope || user?.role || 'EMPLOYEE';
+  const isStrictAdmin = isAdmin || roleScope === 'SUPER_ADMIN' || roleScope === 'ADMIN';
+  const isSalesManager = roleScope === 'SALES_MANAGER';
+  const isAccounts = roleScope === 'ACCOUNTS';
   const canDelete = hasRole('SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER');
 
   const fetchDashboard = useCallback(() => {
     setLoading(true);
-    const endpoint = isEmployee ? '/dashboard/employee' : '/dashboard/admin';
-    api.get(endpoint)
+    api.get('/dashboard/summary')
       .then((res) => setData(res.data.data))
-      .catch((err) => console.error('Failed to load dashboard:', err))
+      .catch((err) => {
+        console.error('Failed to load dashboard:', err);
+        if (err?.response?.status === 403) {
+          void refreshPermissions();
+        }
+      })
       .finally(() => setLoading(false));
-  }, [isEmployee]);
+  }, [refreshPermissions]);
 
   useEffect(() => {
     fetchDashboard();
-  }, [isEmployee]);
+  }, [fetchDashboard]);
+
+  const handleMarkNotificationRead = async (notificationId: string) => {
+    try {
+      await api.put(`/notifications/${notificationId}/read`);
+      setData((prev: any) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          myNotifications: (prev.myNotifications || []).map((n: any) =>
+            n.id === notificationId ? { ...n, isRead: true } : n
+          ),
+          metrics: {
+            ...prev.metrics,
+            unreadNotificationsCount: Math.max(0, Number(prev.metrics?.unreadNotificationsCount || 0) - 1),
+          },
+        };
+      });
+    } catch {
+      // Ignore silent read error
+    }
+  };
 
   if (loading) {
     return (
@@ -968,7 +999,15 @@ export const DashboardPage: React.FC = () => {
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2 flex-wrap">
-              <span>{isEmployee ? `Workspace: ${user?.name}` : 'Enterprise Command Center'}</span>
+              <span>
+                {isEmployee
+                  ? `Workspace: ${user?.name}`
+                  : isAccounts
+                  ? 'Finance & Accounts Command Center'
+                  : isSalesManager
+                  ? 'Sales Team Performance Center'
+                  : 'Enterprise Command Center'}
+              </span>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-brand-500/20 text-brand-300 border border-brand-500/30 font-bold uppercase tracking-wide">
                 {user?.role.replace('_', ' ')}
               </span>
@@ -979,27 +1018,75 @@ export const DashboardPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            <Link
-              to="/leads"
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-brand-600 to-accent-blue hover:opacity-90 text-white text-xs font-bold rounded-xl shadow-lg shadow-brand-500/20 transition"
-            >
-              <Users className="w-4 h-4" />
-              <span>Pipeline Leads</span>
-            </Link>
-            {!isEmployee && (
-              <Link
-                to="/audit-logs"
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-xl transition"
-              >
-                <Eye className="w-4 h-4 text-accent-cyan" />
-                <span>Audit Logs</span>
-              </Link>
+            {isAccounts ? (
+              <>
+                {hasPermission('INVOICES', 'view') && (
+                  <Link
+                    to="/invoices"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-brand-600 to-accent-blue hover:opacity-90 text-white text-xs font-bold rounded-xl shadow-lg shadow-brand-500/20 transition"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>Tax Invoices</span>
+                  </Link>
+                )}
+                {hasPermission('PAYMENTS', 'view') && (
+                  <Link
+                    to="/payments"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-xl transition"
+                  >
+                    <IndianRupee className="w-4 h-4 text-emerald-400" />
+                    <span>Payments & Balance</span>
+                  </Link>
+                )}
+              </>
+            ) : isEmployee ? (
+              <>
+                {hasPermission('TASKS', 'view') && (
+                  <Link
+                    to="/tasks"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-brand-600 to-accent-blue hover:opacity-90 text-white text-xs font-bold rounded-xl shadow-lg shadow-brand-500/20 transition"
+                  >
+                    <CheckSquare className="w-4 h-4" />
+                    <span>My Tasks</span>
+                  </Link>
+                )}
+                {hasPermission('PROJECTS', 'view') && (
+                  <Link
+                    to="/projects"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-xl transition"
+                  >
+                    <FolderGit2 className="w-4 h-4 text-accent-cyan" />
+                    <span>My Projects</span>
+                  </Link>
+                )}
+              </>
+            ) : (
+              <>
+                {hasPermission('LEADS', 'view') && (
+                  <Link
+                    to="/leads"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-brand-600 to-accent-blue hover:opacity-90 text-white text-xs font-bold rounded-xl shadow-lg shadow-brand-500/20 transition"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Pipeline Leads</span>
+                  </Link>
+                )}
+                {isStrictAdmin && hasPermission('AUDIT_LOGS', 'view') && (
+                  <Link
+                    to="/audit-logs"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-xl transition"
+                  >
+                    <Eye className="w-4 h-4 text-accent-cyan" />
+                    <span>Audit Logs</span>
+                  </Link>
+                )}
+              </>
             )}
           </div>
         </div>
 
-        {/* Admin Navigation Tabs */}
-        {!isEmployee && (
+        {/* Admin / Super Admin Navigation Tabs */}
+        {isStrictAdmin && (
           <div className="flex items-center gap-4 mt-6 pt-4 border-t border-slate-800 text-xs font-bold overflow-x-auto no-scrollbar whitespace-nowrap">
             <button
               onClick={() => setActiveTab('OVERVIEW')}
@@ -1038,21 +1125,63 @@ export const DashboardPage: React.FC = () => {
         )}
       </div>
 
-      {/* TAB 1: EXECUTIVE OVERVIEW */}
-      {(isEmployee || activeTab === 'OVERVIEW') && (
+      {/* TAB 1: EXECUTIVE / ROLE OVERVIEW */}
+      {(!isStrictAdmin || activeTab === 'OVERVIEW') && (
         <div className="space-y-6">
-          {/* KPI Cards Grid */}
+          {/* Role-Based KPI Cards Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {isEmployee ? (
               <>
-                <StatCard title="My Active Prospects" value={m.myLeadsCount ?? 0} icon={Users} color="blue" />
-                <StatCard title="Deals Won" value={m.myWonLeadsCount ?? 0} icon={CheckCircle} color="emerald" />
-                <StatCard title="Due Follow-ups" value={m.pendingFollowupsCount ?? 0} icon={Clock} color="amber" />
+                <StatCard title="My Assigned Tasks" value={m.assignedTasksCount ?? 0} icon={CheckSquare} color="blue" />
+                <StatCard title="Completed Tasks" value={m.completedTasksCount ?? 0} icon={CheckCircle} color="emerald" />
+                <StatCard title="Pending Tasks" value={m.pendingTasksCount ?? 0} icon={Clock} color="amber" />
+                <StatCard title="Overdue Tasks" value={m.overdueTasksCount ?? 0} icon={AlertTriangle} color="rose" />
+                <StatCard title="My Assigned Projects" value={m.assignedProjectsCount ?? 0} icon={Briefcase} color="purple" />
+                <StatCard title="My Follow-ups Due Today" value={m.todayFollowupsCount ?? 0} icon={PhoneCall} color="indigo" />
                 <StatCard title="Overdue Follow-ups" value={m.overdueFollowupsCount ?? 0} icon={AlertTriangle} color="rose" />
-                <StatCard title="Proposals Prepared" value={m.myProposalsCount ?? 0} icon={FileText} color="purple" />
-                <StatCard title="Commercial Quotes" value={m.myQuotationsCount ?? 0} icon={FileSpreadsheet} color="indigo" />
+                <StatCard title="My Unread Notifications" value={m.unreadNotificationsCount ?? 0} icon={Bell} color="cyan" />
+              </>
+            ) : isAccounts ? (
+              <>
+                <StatCard
+                  title="Revenue Collected"
+                  value={`₹${Number(m.totalRevenue ?? 0).toLocaleString('en-IN')}`}
+                  icon={IndianRupee}
+                  color="emerald"
+                />
+                <StatCard
+                  title="Outstanding Due"
+                  value={`₹${Number(m.outstandingPayments ?? 0).toLocaleString('en-IN')}`}
+                  icon={TrendingUp}
+                  color="rose"
+                />
+                <StatCard
+                  title="Total Billed (GST)"
+                  value={`₹${Number(m.totalBilled ?? 0).toLocaleString('en-IN')}`}
+                  icon={FileText}
+                  color="blue"
+                />
+                <StatCard
+                  title="Monthly Collection"
+                  value={`₹${Number(m.monthlyCollection ?? 0).toLocaleString('en-IN')}`}
+                  icon={IndianRupee}
+                  color="cyan"
+                />
+                <StatCard title="Total Invoices" value={m.totalInvoicesCount ?? 0} icon={FileSpreadsheet} color="indigo" />
+                <StatCard title="Overdue Invoices" value={m.overdueInvoicesCount ?? 0} icon={AlertTriangle} color="rose" />
+                <StatCard title="Pending Reconciliation" value={m.pendingReconciliationCount ?? 0} icon={Clock} color="amber" />
+                <StatCard title="My Assigned Tasks" value={m.assignedTasksCount ?? 0} icon={CheckSquare} color="slate" />
+              </>
+            ) : isSalesManager ? (
+              <>
+                <StatCard title="Total Pipeline Leads" value={m.totalLeads ?? 0} icon={Users} color="blue" />
+                <StatCard title="New Inquiries" value={m.newLeads ?? 0} icon={Radio} color="indigo" />
+                <StatCard title="Deals Won" value={m.wonLeads ?? 0} icon={CheckCircle} color="emerald" />
                 <StatCard title="Win Conversion Rate" value={m.conversionRate ?? '0%'} icon={Percent} color="cyan" />
-                <StatCard title="Tasks Assigned" value={m.todayTasksCount ?? 0} icon={Calendar} color="slate" />
+                <StatCard title="Team Proposals" value={m.proposalsCount ?? 0} icon={FileText} color="purple" />
+                <StatCard title="Commercial Quotes" value={m.quotationsCount ?? 0} icon={FileSpreadsheet} color="indigo" />
+                <StatCard title="Pending Follow-ups" value={m.pendingFollowUps ?? 0} icon={Clock} color="amber" />
+                <StatCard title="Overdue Follow-ups" value={m.overdueFollowUps ?? 0} icon={AlertTriangle} color="rose" />
               </>
             ) : (
               <>
@@ -1078,8 +1207,254 @@ export const DashboardPage: React.FC = () => {
             )}
           </div>
 
-          {/* Charts & Lead Breakdown */}
-          {!isEmployee && data?.industryDistribution && (
+          {/* Employee-Specific Personal Workspace Widgets (Tasks, Projects, Follow-ups, Notifications) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* My Assigned Tasks & Projects */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 tracking-tight">
+                    My Tasks & Assigned Projects
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {m.completedTasksCount ?? 0} completed • {m.pendingTasksCount ?? 0} pending •{' '}
+                    <span className={(m.overdueTasksCount || 0) > 0 ? 'text-rose-600 font-bold' : ''}>
+                      {m.overdueTasksCount ?? 0} overdue
+                    </span>
+                  </p>
+                </div>
+                {hasPermission('TASKS', 'view') && (
+                  <Link to="/tasks" className="text-[11px] font-bold text-brand-600 hover:underline flex items-center gap-1">
+                    <span>View Tasks</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                )}
+              </div>
+
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {(!data?.myTasks || data.myTasks.length === 0) ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">No assigned tasks right now.</p>
+                ) : (
+                  data.myTasks.slice(0, 5).map((t: any) => (
+                    <div
+                      key={t.id}
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                        t.isOverdue ? 'bg-rose-50/40 border-rose-200' : 'bg-slate-50 border-slate-200/60'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-bold text-brand-700">{t.taskId}</span>
+                          <span className="font-bold text-slate-900 truncate">{t.title}</span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {t.project ? `${t.project.projectId} • ` : ''}
+                          Due: {t.dueDate ? new Date(t.dueDate).toLocaleDateString('en-IN') : 'No due date'}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          t.status === 'COMPLETED'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : t.isOverdue
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-blue-100 text-blue-700'
+                        }`}
+                      >
+                        {t.isOverdue ? 'OVERDUE' : String(t.status).replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-extrabold text-slate-700">
+                    My Assigned Projects ({data?.myProjects?.length || 0})
+                  </span>
+                  {hasPermission('PROJECTS', 'view') && (
+                    <Link to="/projects" className="text-[11px] font-bold text-brand-600 hover:underline">
+                      Open Projects
+                    </Link>
+                  )}
+                </div>
+                {(!data?.myProjects || data.myProjects.length === 0) ? (
+                  <p className="text-xs text-slate-400">No projects assigned.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {data.myProjects.slice(0, 4).map((p: any) => (
+                      <div key={p.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-[10px] font-bold text-brand-700">{p.projectId}</span>
+                          <span className="font-black text-slate-900">{p.progressPercent}%</span>
+                        </div>
+                        <p className="font-bold text-slate-900 truncate mt-0.5">{p.title}</p>
+                        <p className="text-[10px] text-slate-500 truncate">{p.myRole}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* My Follow-ups & My Notifications */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 tracking-tight">
+                    My Follow-ups & Notifications
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {m.todayFollowupsCount ?? 0} due today • {m.overdueFollowupsCount ?? 0} overdue •{' '}
+                    {m.unreadNotificationsCount ?? 0} unread alerts
+                  </p>
+                </div>
+                {hasPermission('FOLLOWUPS', 'view') && (
+                  <Link to="/followups" className="text-[11px] font-bold text-brand-600 hover:underline flex items-center gap-1">
+                    <span>All Follow-ups</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                )}
+              </div>
+
+              <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                {[...(data?.overdueFollowups || []), ...(data?.todayFollowups || [])].length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3 text-center">No pending follow-ups due today or overdue.</p>
+                ) : (
+                  [...(data?.overdueFollowups || []), ...(data?.todayFollowups || [])]
+                    .slice(0, 5)
+                    .map((f: any) => {
+                      const isOver = new Date(f.scheduledAt) < new Date(new Date().setHours(0, 0, 0, 0));
+                      return (
+                        <div
+                          key={f.id}
+                          className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                            isOver ? 'bg-rose-50/40 border-rose-200' : 'bg-amber-50/30 border-amber-200/70'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 truncate">{f.subject}</p>
+                            <p className="text-[10px] text-slate-500 truncate">
+                              {f.lead?.companyName || f.client?.companyName || 'CRM Follow-up'} •{' '}
+                              {new Date(f.scheduledAt).toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                              isOver ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {isOver ? 'OVERDUE' : f.type}
+                          </span>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-brand-600" />
+                    My Notifications ({m.unreadNotificationsCount ?? 0} Unread)
+                  </span>
+                </div>
+                {(!data?.myNotifications || data.myNotifications.length === 0) ? (
+                  <p className="text-xs text-slate-400">No recent notifications.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    {data.myNotifications.slice(0, 5).map((n: any) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          if (!n.isRead) handleMarkNotificationRead(n.id);
+                        }}
+                        className={`w-full text-left p-2 rounded-xl border text-xs transition ${
+                          n.isRead
+                            ? 'bg-slate-50 border-slate-100 text-slate-600'
+                            : 'bg-brand-50/50 border-brand-200 text-slate-900 font-semibold'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate">{n.title}</span>
+                          {!n.isRead && <span className="w-2 h-2 rounded-full bg-brand-600 shrink-0" />}
+                        </div>
+                        <p className="text-[10px] text-slate-500 truncate mt-0.5">{n.message}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Authorized Accounts Financial & Billing Overview */}
+          {isAccounts && data?.financeSummary && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-black text-slate-900">Recent Tax Invoices</h3>
+                  {hasPermission('INVOICES', 'view') && (
+                    <Link to="/invoices" className="text-xs font-bold text-brand-600 hover:underline">
+                      View All
+                    </Link>
+                  )}
+                </div>
+                <div className="divide-y divide-slate-100 text-xs">
+                  {(data.financeSummary.recentInvoices || []).map((inv: any) => (
+                    <div key={inv.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-brand-700">{inv.invoiceId}</span>
+                        <p className="text-[11px] text-slate-600">{inv.client?.companyName}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-slate-900">
+                          ₹{Number(inv.totalAmount || 0).toLocaleString('en-IN')}
+                        </p>
+                        <p className="text-[10px] text-rose-600">
+                          Due: ₹{Number(inv.balanceAmount || 0).toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-black text-slate-900">Recent Payment Receipts</h3>
+                  {hasPermission('PAYMENTS', 'view') && (
+                    <Link to="/payments" className="text-xs font-bold text-brand-600 hover:underline">
+                      Reconcile
+                    </Link>
+                  )}
+                </div>
+                <div className="divide-y divide-slate-100 text-xs">
+                  {(data.financeSummary.recentPayments || []).map((pay: any) => (
+                    <div key={pay.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-emerald-700">{pay.paymentId}</span>
+                        <p className="text-[11px] text-slate-600">
+                          {pay.invoice?.client?.companyName || pay.invoice?.invoiceId}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-emerald-700">
+                          ₹{Number(pay.amount || 0).toLocaleString('en-IN')}
+                        </p>
+                        <span className="text-[10px] text-slate-500">{pay.status}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Charts & Lead Breakdown (Super Admin, Admin & Sales Manager) */}
+          {(isStrictAdmin || isSalesManager) && data?.industryDistribution && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Industry Bar Chart */}
               <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm">
@@ -1112,10 +1487,14 @@ export const DashboardPage: React.FC = () => {
               {/* Quick Team Snapshot */}
               <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm">
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-sm font-black text-slate-900 tracking-tight">Team Overview</h3>
-                  <button onClick={() => setActiveTab('STAFF')} className="text-[11px] font-bold text-brand-600 hover:underline">
-                    View All
-                  </button>
+                  <h3 className="text-sm font-black text-slate-900 tracking-tight">
+                    {isSalesManager ? 'Sales Team Performance' : 'Team Overview'}
+                  </h3>
+                  {isStrictAdmin && (
+                    <button onClick={() => setActiveTab('STAFF')} className="text-[11px] font-bold text-brand-600 hover:underline">
+                      View All
+                    </button>
+                  )}
                 </div>
                 <p className="text-[11px] text-slate-500 mb-4">Active staff members and pipeline allocation</p>
 
@@ -1142,17 +1521,22 @@ export const DashboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* Recent Leads Pipeline */}
+          {/* Recent Leads Pipeline (Hidden for Accounts & hidden for Employee if no assigned leads) */}
+          {!isAccounts && (!isEmployee || (data?.recentLeads && data.recentLeads.length > 0)) && (
           <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200/90 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
-                <h3 className="text-sm font-black text-slate-900 tracking-tight">Recently Sourced Opportunities</h3>
+                <h3 className="text-sm font-black text-slate-900 tracking-tight">
+                  {isEmployee ? 'My Assigned Opportunities' : 'Recently Sourced Opportunities'}
+                </h3>
                 <p className="text-[11px] text-slate-500">Latest business inquiries recorded across Maharashtra & India</p>
               </div>
-              <Link to="/leads" className="text-xs font-bold text-brand-600 hover:text-brand-700 flex items-center gap-1 self-start sm:self-auto">
-                <span>Open Full Leads Table</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              {hasPermission('LEADS', 'view') && (
+                <Link to="/leads" className="text-xs font-bold text-brand-600 hover:text-brand-700 flex items-center gap-1 self-start sm:self-auto">
+                  <span>Open Full Leads Table</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
             </div>
 
             {/* ── Mobile Responsive Cards View (Phones & Small Screens < 768px) ── */}
@@ -1340,11 +1724,12 @@ export const DashboardPage: React.FC = () => {
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
       {/* TAB 2: LIVE TEAM SURVEILLANCE ("admin all team vr laksh theu shakto koni ky kel te") */}
-      {!isEmployee && activeTab === 'SURVEILLANCE' && (
+      {isStrictAdmin && activeTab === 'SURVEILLANCE' && (
         <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
@@ -1435,7 +1820,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* TAB 3: STAFF PRODUCTIVITY MATRIX */}
-      {!isEmployee && activeTab === 'STAFF' && (
+      {isStrictAdmin && activeTab === 'STAFF' && (
         <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-4">
           <div className="border-b border-slate-100 pb-4 flex items-center justify-between">
             <div>
@@ -1444,12 +1829,14 @@ export const DashboardPage: React.FC = () => {
                 Real-time tracking of team members: active workload, tasks, conversions, and last seen action
               </p>
             </div>
-            <Link
-              to="/employees"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition"
-            >
-              <span>+ Add New Employee</span>
-            </Link>
+            {hasPermission('EMPLOYEES', 'create') && (
+              <Link
+                to="/employees"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition"
+              >
+                <span>+ Add New Employee</span>
+              </Link>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -1469,7 +1856,15 @@ export const DashboardPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {staffList.map((emp: any) => (
                   <tr key={emp.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3 px-4 font-mono font-bold text-brand-700">{emp.employeeId}</td>
+                    <td className="py-3 px-4 font-mono font-bold text-brand-700">
+                      {hasPermission('EMPLOYEES', 'view') || emp.id === user?.id ? (
+                        <Link to={`/employees/${emp.employeeId || emp.id}`} className="hover:underline">
+                          {emp.employeeId}
+                        </Link>
+                      ) : (
+                        <span>{emp.employeeId}</span>
+                      )}
+                    </td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
                         <span className="w-2 h-2 rounded-full bg-emerald-500"></span>

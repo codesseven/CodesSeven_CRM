@@ -2,8 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { MigrationController } from '../controllers/migrationController';
 import { authenticate } from '../middleware/authMiddleware';
-import { requireRoles } from '../middleware/rbacMiddleware';
-import { Role } from '@prisma/client';
+import { requirePermission, requireStaff } from '../middleware/rbacMiddleware';
 
 const router = Router();
 const upload = multer({
@@ -12,9 +11,9 @@ const upload = multer({
 });
 
 router.use(authenticate);
-router.use(requireRoles(Role.SUPER_ADMIN, Role.ADMIN));
+router.use(requireStaff());
 
-router.post('/preview', upload.single('file'), MigrationController.previewWorkbook);
-router.post('/import', MigrationController.executeImport);
+router.post('/preview', requirePermission('EXCEL_MIGRATION', 'view'), upload.single('file'), MigrationController.previewWorkbook);
+router.post('/import', requirePermission('EXCEL_MIGRATION', 'create'), MigrationController.executeImport);
 
 export default router;

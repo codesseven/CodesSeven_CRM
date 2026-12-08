@@ -1,8 +1,7 @@
 import { Router } from 'express';
 import { IntegrationController } from '../controllers/integrationController';
 import { authenticate } from '../middleware/authMiddleware';
-import { requireRoles } from '../middleware/rbacMiddleware';
-import { Role } from '@prisma/client';
+import { requirePermission, requireStaff } from '../middleware/rbacMiddleware';
 
 const router = Router();
 
@@ -10,12 +9,12 @@ const router = Router();
 router.get('/whatsapp/webhook', IntegrationController.verifyWhatsAppWebhook);
 router.post('/whatsapp/webhook', IntegrationController.handleWhatsAppWebhookEvent);
 
-// Authenticated integration routes
+// Authenticated integration routes (enforced by effective RBAC permissions)
 router.use(authenticate);
-router.use(requireRoles(Role.SUPER_ADMIN, Role.ADMIN));
+router.use(requireStaff());
 
-router.get('/logs', IntegrationController.listCommunicationLogs);
-router.post('/email/test', IntegrationController.sendTestEmail);
-router.post('/whatsapp/test', IntegrationController.sendTestWhatsApp);
+router.get('/logs', requirePermission('COMMUNICATIONS', 'view'), IntegrationController.listCommunicationLogs);
+router.post('/email/test', requirePermission('SETTINGS_EMAIL', 'edit'), IntegrationController.sendTestEmail);
+router.post('/whatsapp/test', requirePermission('SETTINGS_WHATSAPP', 'edit'), IntegrationController.sendTestWhatsApp);
 
 export default router;

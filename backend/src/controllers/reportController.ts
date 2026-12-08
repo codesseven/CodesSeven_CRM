@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { PDFService } from '../services/pdfService';
+import { SettingsService } from '../services/settingsService';
 import * as xlsx from 'xlsx';
 import path from 'path';
 import fs from 'fs';
@@ -809,7 +810,8 @@ export class ReportController {
         projects,
       };
 
-      const filename = await PDFService.generateMasterExecutiveReportPDF(reportData);
+      const brand = await SettingsService.getBrandInfo();
+      const filename = await PDFService.generateMasterExecutiveReportPDF(reportData, brand);
       const storageDir = path.resolve(__dirname, '../../storage');
       const filePath = path.join(storageDir, filename);
 

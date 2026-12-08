@@ -6,6 +6,7 @@ import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { generateEntityId } from '../services/idGeneratorService';
 import { getRecordScopeFilter } from '../middleware/rbacMiddleware';
 import { PDFService } from '../services/pdfService';
+import { SettingsService } from '../services/settingsService';
 import { EmailService } from '../services/emailService';
 import { WhatsAppService } from '../services/whatsappService';
 import { logAudit } from '../middleware/auditMiddleware';
@@ -176,7 +177,7 @@ export class QuotationController {
         additionalCharges = 0,
         additionalChargesRemarks,
         isInterState,
-        taxRate = 18,
+        taxRate,
         templateName = 'PREMIUM_BUSINESS',
         notes,
         termsAndConditions,
@@ -199,6 +200,10 @@ export class QuotationController {
 
       const interStateComputed = QuotationController.determineInterState(customerInfo, isInterState);
 
+      const defaultGstRate = await SettingsService.getDefaultGstRate();
+      const effectiveTaxRate = taxRate !== undefined && taxRate !== null && taxRate !== '' ? parseFloat(taxRate) : defaultGstRate;
+      const taxRateNum = Number.isFinite(effectiveTaxRate) ? effectiveTaxRate : defaultGstRate;
+
       // Line Items calculation
       let subtotal = 0;
       let totalItemDiscounts = 0;
@@ -207,7 +212,7 @@ export class QuotationController {
         const qty = Math.max(1, parseInt(it.quantity, 10) || 1);
         const price = Math.max(0, parseFloat(it.unitPrice) || 0);
         const itemDisc = Math.max(0, parseFloat(it.discount) || 0);
-        const itemTax = parseFloat(it.taxRate) || parseFloat(taxRate) || 18;
+        const itemTax = parseFloat(it.taxRate) || taxRateNum;
         const lineGross = qty * price;
         const lineNet = Math.max(0, lineGross - itemDisc);
 
@@ -232,7 +237,6 @@ export class QuotationController {
       const addCharges = Math.max(0, parseFloat(additionalCharges) || 0);
 
       const taxableValue = Math.max(0, subtotal - totalDiscount + addCharges);
-      const taxRateNum = parseFloat(taxRate) || 18;
       const totalTax = Math.round(((taxableValue * taxRateNum) / 100) * 100) / 100;
 
       let cgstAmount = 0;
@@ -370,6 +374,11 @@ export class QuotationController {
       }
 
       // Recalculate Items & Totals
+      const taxRateNum =
+        taxRate !== undefined && taxRate !== null && taxRate !== ''
+          ? parseFloat(taxRate)
+          : existing.taxRate ?? (await SettingsService.getDefaultGstRate());
+
       let subtotal = 0;
       let totalItemDiscounts = 0;
 
@@ -377,7 +386,7 @@ export class QuotationController {
         const qty = Math.max(1, parseInt(it.quantity, 10) || 1);
         const price = Math.max(0, parseFloat(it.unitPrice) || 0);
         const itemDisc = Math.max(0, parseFloat(it.discount) || 0);
-        const itemTax = parseFloat(it.taxRate) || parseFloat(taxRate) || 18;
+        const itemTax = parseFloat(it.taxRate) || taxRateNum;
         const lineGross = qty * price;
         const lineNet = Math.max(0, lineGross - itemDisc);
 
@@ -400,7 +409,6 @@ export class QuotationController {
       const totalDiscount = totalItemDiscounts + overallDiscount;
       const addCharges = Math.max(0, parseFloat(additionalCharges) || 0);
       const taxableValue = Math.max(0, subtotal - totalDiscount + addCharges);
-      const taxRateNum = parseFloat(taxRate) || 18;
       const totalTax = Math.round(((taxableValue * taxRateNum) / 100) * 100) / 100;
 
       const interStateVal = isInterState !== undefined ? Boolean(isInterState) : existing.isInterState;
@@ -1022,7 +1030,8 @@ export class QuotationController {
         return;
       }
 
-      const filename = await PDFService.generateQuotationPDF(quotation);
+      const brand = await SettingsService.getBrandInfo();
+      const filename = await PDFService.generateQuotationPDF(quotation, brand);
 
       await prisma.quotation.update({
         where: { id },
@@ -1086,7 +1095,8 @@ export class QuotationController {
 
       let pdfFilename = quotation.pdfPath;
       if (!pdfFilename) {
-        pdfFilename = await PDFService.generateQuotationPDF(quotation);
+        const brand = await SettingsService.getBrandInfo();
+        pdfFilename = await PDFService.generateQuotationPDF(quotation, brand);
         await prisma.quotation.update({ where: { id }, data: { pdfPath: pdfFilename } });
       }
 

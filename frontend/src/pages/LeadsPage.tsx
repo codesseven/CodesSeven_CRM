@@ -10,6 +10,8 @@ import {
   Toast,
   DashboardLead
 } from '../components/leads/LeadModals';
+import { CreateLeadModal } from '../components/leads/CreateLeadModal';
+import { SearchableIndustryDropdown } from '../components/leads/SearchableIndustryDropdown';
 import {
   Search,
   Filter,
@@ -41,14 +43,19 @@ export const LeadsPage: React.FC = () => {
 
   // Filters State
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIndustry, setSelectedIndustry] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
   const [selectedPriority, setSelectedPriority] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
+  const [selectedFollowUpDate, setSelectedFollowUpDate] = useState('');
+  const [employees, setEmployees] = useState<any[]>([]);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
 
   // Modal State
-  const { hasRole } = useAuth();
+  const { hasRole, isSuperAdmin, isAdmin, isSalesManager } = useAuth();
+  const canFilterByEmployee = isSuperAdmin || isAdmin || isSalesManager;
   const canDelete = hasRole('SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER');
   const [viewLead, setViewLead] = useState<DashboardLead | null>(null);
   const [editLead, setEditLead] = useState<DashboardLead | null>(null);
@@ -57,46 +64,32 @@ export const LeadsPage: React.FC = () => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [convertModalLead, setConvertModalLead] = useState<Lead | null>(null);
 
-  // Form State
-  const [formData, setFormData] = useState({
-    companyName: '',
-    contactPerson: '',
-    phone: '',
-    whatsappNumber: '',
-    email: '',
-    website: '',
-    address: '',
-    city: '',
-    state: 'Maharashtra',
-    industryName: 'Hotel',
-    serviceRequirement: 'Hotel Management Software',
-    leadSource: 'Website',
-    sourceUrl: '',
-    budget: '',
-    priority: 'HIGH',
-    status: 'NEW',
-    nextFollowUpDate: '',
-    notes: '',
-  });
-
   const [convertForm, setConvertForm] = useState({
     billingAddress: '',
     gstin: '',
     panNumber: '',
   });
 
+  const buildFilterParams = (includePagination = true) => {
+    const params = new URLSearchParams();
+    if (includePagination) {
+      params.append('page', String(page));
+      params.append('limit', '15');
+    }
+    if (debouncedSearch.trim()) params.append('search', debouncedSearch.trim());
+    if (selectedIndustry) params.append('industry', selectedIndustry);
+    if (selectedStatus) params.append('status', selectedStatus);
+    if (selectedPriority) params.append('priority', selectedPriority);
+    if (selectedCity.trim()) params.append('city', selectedCity.trim());
+    if (selectedFollowUpDate) params.append('followUpDate', selectedFollowUpDate);
+    if (selectedEmployeeId && canFilterByEmployee) params.append('assignedToId', selectedEmployeeId);
+    return params;
+  };
+
   const fetchLeads = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      params.append('page', String(page));
-      params.append('limit', '15');
-      if (search) params.append('search', search);
-      if (selectedIndustry) params.append('industry', selectedIndustry);
-      if (selectedStatus) params.append('status', selectedStatus);
-      if (selectedPriority) params.append('priority', selectedPriority);
-      if (selectedCity) params.append('city', selectedCity);
-
+      const params = buildFilterParams(true);
       const res = await api.get(`/leads?${params.toString()}`);
       setLeads(res.data.data);
       setTotalCount(res.data.pagination.total);
@@ -109,54 +102,61 @@ export const LeadsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    // Fetch master industries list
-    api.get('/catalog/industries')
-      .then((res) => setIndustries(res.data.data))
+    // Fetch active master industries list
+    api.get('/catalog/industries?activeOnly=true')
+      .then((res) => setIndustries(res.data.data || []))
       .catch(() => {});
-  }, []);
+
+    if (canFilterByEmployee) {
+      api.get('/users/employees?status=true')
+        .then((res) => setEmployees(res.data.data || []))
+        .catch(() => {});
+    }
+  }, [canFilterByEmployee]);
+
+  useEffect(() => {
+    if (search === debouncedSearch) return;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
 
   useEffect(() => {
     fetchLeads();
-  }, [page, selectedIndustry, selectedStatus, selectedPriority, selectedCity]);
+  }, [page, debouncedSearch, selectedIndustry, selectedStatus, selectedPriority, selectedCity, selectedEmployeeId, selectedFollowUpDate]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setPage(1);
-    fetchLeads();
+    if (debouncedSearch === search && page === 1) {
+      fetchLeads();
+    } else {
+      setDebouncedSearch(search);
+      setPage(1);
+    }
   };
 
-  const handleCreateLead = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.post('/leads', {
-        ...formData,
-        budget: formData.budget ? Number(formData.budget) : 0,
-      });
-      setIsCreateModalOpen(false);
-      setFormData({
-        companyName: '',
-        contactPerson: '',
-        phone: '',
-        whatsappNumber: '',
-        email: '',
-        website: '',
-        address: '',
-        city: '',
-        state: 'Maharashtra',
-        industryName: 'Hotel',
-        serviceRequirement: 'Hotel Management Software',
-        leadSource: 'Website',
-        sourceUrl: '',
-        budget: '',
-        priority: 'HIGH',
-        status: 'NEW',
-        nextFollowUpDate: '',
-        notes: '',
-      });
-      fetchLeads();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Failed to create lead');
-    }
+  const hasActiveFilters = Boolean(
+    selectedIndustry ||
+      selectedStatus ||
+      selectedPriority ||
+      selectedCity ||
+      selectedEmployeeId ||
+      selectedFollowUpDate ||
+      search
+  );
+
+  const handleClearFilters = () => {
+    setSelectedIndustry('');
+    setSelectedStatus('');
+    setSelectedPriority('');
+    setSelectedCity('');
+    setSelectedEmployeeId('');
+    setSelectedFollowUpDate('');
+    setSearch('');
+    setDebouncedSearch('');
+    setPage(1);
   };
 
   const handleConvertLead = async (e: React.FormEvent) => {
@@ -177,7 +177,10 @@ export const LeadsPage: React.FC = () => {
   const handleExportLeads = async (format: 'xlsx' | 'csv' = 'xlsx') => {
     setIsExporting(true);
     try {
-      await downloadEntityExport('/leads/export', `CodesSeven_Leads_${Date.now()}.${format}`, format);
+      const params = buildFilterParams(false);
+      const query = params.toString();
+      const url = query ? `/leads/export?${query}` : '/leads/export';
+      await downloadEntityExport(url, `CodesSeven_Leads_${Date.now()}.${format}`, format);
     } finally {
       setIsExporting(false);
     }
@@ -245,28 +248,20 @@ export const LeadsPage: React.FC = () => {
 
           {/* Industry Quick Filter Dropdown */}
           <div className="flex items-center gap-2 w-full md:w-auto">
-            <div className="relative flex-1 md:w-56">
-              <select
-                value={selectedIndustry}
-                onChange={(e) => {
-                  setSelectedIndustry(e.target.value);
-                  setPage(1);
-                }}
-                className="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 text-slate-700 font-medium"
-              >
-                <option value="">All Industries (All 43+)</option>
-                {industries.map((ind) => (
-                  <option key={ind.id} value={ind.name}>
-                    {ind.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SearchableIndustryDropdown
+              industries={industries}
+              value={selectedIndustry}
+              onChange={(indName) => {
+                setSelectedIndustry(indName);
+                setPage(1);
+              }}
+              className="flex-1 md:w-60"
+            />
 
             <button
               onClick={() => setIsFilterOpen(!isFilterOpen)}
               className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition ${
-                isFilterOpen || selectedStatus || selectedPriority || selectedCity
+                isFilterOpen || selectedStatus || selectedPriority || selectedCity || selectedEmployeeId || selectedFollowUpDate
                   ? 'bg-brand-50 text-brand-700 border-brand-300'
                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
               }`}
@@ -275,21 +270,15 @@ export const LeadsPage: React.FC = () => {
               <span>Filters</span>
             </button>
 
-            {(selectedIndustry || selectedStatus || selectedPriority || selectedCity || search) && (
+            {hasActiveFilters && (
               <button
-                onClick={() => {
-                  setSelectedIndustry('');
-                  setSelectedStatus('');
-                  setSelectedPriority('');
-                  setSelectedCity('');
-                  setSearch('');
-                  setPage(1);
-                }}
-                className="p-2 text-slate-400 hover:text-rose-600 text-xs flex items-center gap-1"
+                type="button"
+                onClick={handleClearFilters}
+                className="p-2 px-2.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-transparent hover:border-rose-200 text-xs font-semibold flex items-center gap-1 transition"
                 title="Clear all filters"
               >
-                <X className="w-4 h-4" />
-                <span className="hidden sm:inline">Reset</span>
+                <X className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Clear Filters</span>
               </button>
             )}
           </div>
@@ -297,7 +286,7 @@ export const LeadsPage: React.FC = () => {
 
         {/* Collapsible Advanced Filters Drawer */}
         {isFilterOpen && (
-          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 animate-fadeIn">
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 animate-fadeIn">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Lead Status</label>
               <select
@@ -343,6 +332,34 @@ export const LeadsPage: React.FC = () => {
                 className="w-full py-1.5 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500"
               />
             </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Follow-up Date</label>
+              <input
+                type="date"
+                value={selectedFollowUpDate}
+                onChange={(e) => { setSelectedFollowUpDate(e.target.value); setPage(1); }}
+                className="w-full py-1.5 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500"
+              />
+            </div>
+
+            {canFilterByEmployee && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Assigned Employee</label>
+                <select
+                  value={selectedEmployeeId}
+                  onChange={(e) => { setSelectedEmployeeId(e.target.value); setPage(1); }}
+                  className="w-full py-1.5 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500"
+                >
+                  <option value="">All Employees</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} ({emp.employeeId || emp.role?.replace('_', ' ')})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -544,169 +561,15 @@ export const LeadsPage: React.FC = () => {
       </div>
 
       {/* Create Lead Modal */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900">Create New Business Lead</h3>
-                <p className="text-xs text-slate-400">ID will be allocated atomically (CS-LD-2026-XXXXXX)</p>
-              </div>
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateLead} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Company / Business Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.companyName}
-                    onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
-                    placeholder="e.g. Hotel Grand Residency"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Person Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.contactPerson}
-                    onChange={(e) => setFormData({ ...formData, contactPerson: e.target.value })}
-                    placeholder="e.g. Sunil Jagtap"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    placeholder="+91 98220 12345"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Number</label>
-                  <input
-                    type="text"
-                    value={formData.whatsappNumber}
-                    onChange={(e) => setFormData({ ...formData, whatsappNumber: e.target.value })}
-                    placeholder="Defaults to phone"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
-                  <input
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    placeholder="contact@company.com"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Industry Sector *</label>
-                  <select
-                    value={formData.industryName}
-                    onChange={(e) => setFormData({ ...formData, industryName: e.target.value })}
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  >
-                    {industries.map((ind) => (
-                      <option key={ind.id} value={ind.name}>{ind.name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Service Requirement</label>
-                  <input
-                    type="text"
-                    value={formData.serviceRequirement}
-                    onChange={(e) => setFormData({ ...formData, serviceRequirement: e.target.value })}
-                    placeholder="e.g. Hotel Management Software"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    value={formData.city}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    placeholder="e.g. Pune"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Estimated Budget (₹)</label>
-                  <input
-                    type="number"
-                    value={formData.budget}
-                    onChange={(e) => setFormData({ ...formData, budget: e.target.value })}
-                    placeholder="e.g. 75000"
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Next Follow-up Date</label>
-                  <input
-                    type="datetime-local"
-                    value={formData.nextFollowUpDate}
-                    onChange={(e) => setFormData({ ...formData, nextFollowUpDate: e.target.value })}
-                    className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Requirement Notes & Discussion</label>
-                <textarea
-                  rows={3}
-                  value={formData.notes}
-                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                  placeholder="Customer requirements, rooms count, features requested..."
-                  className="w-full p-2 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                ></textarea>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 text-xs font-bold rounded-lg hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-lg shadow-sm"
-                >
-                  Save Lead
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CreateLeadModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        onSuccess={(msg) => {
+          setToast({ message: msg, type: 'success' });
+          fetchLeads();
+        }}
+        industries={industries}
+      />
 
       {/* Convert Lead to Client Modal */}
       {convertModalLead && (

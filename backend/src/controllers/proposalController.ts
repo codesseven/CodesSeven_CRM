@@ -6,6 +6,7 @@ import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { generateEntityId } from '../services/idGeneratorService';
 import { getRecordScopeFilter } from '../middleware/rbacMiddleware';
 import { PDFService } from '../services/pdfService';
+import { SettingsService } from '../services/settingsService';
 import { EmailService } from '../services/emailService';
 import { WhatsAppService } from '../services/whatsappService';
 import { logAudit } from '../middleware/auditMiddleware';
@@ -270,7 +271,8 @@ export class ProposalController {
         return;
       }
 
-      const filename = await PDFService.generateProposalPDF(proposal);
+      const brand = await SettingsService.getBrandInfo();
+      const filename = await PDFService.generateProposalPDF(proposal, brand);
 
       await prisma.proposal.update({
         where: { id },

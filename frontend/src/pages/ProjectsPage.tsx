@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
-import { Project, Client, Priority, ProjectStatus } from '../types';
+import { Project, Client, Priority, ProjectStatus, Role } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { ProjectWorkspaceModal } from '../components/projects/ProjectWorkspaceModal';
 import {
   FolderGit2,
   Plus,
@@ -28,7 +29,8 @@ interface StaffUser {
   id: string;
   name: string;
   employeeId?: string;
-  role?: string;
+  email?: string;
+  role: Role;
 }
 
 export const ProjectsPage: React.FC = () => {
@@ -44,6 +46,7 @@ export const ProjectsPage: React.FC = () => {
   const [filterPriority, setFilterPriority] = useState('ALL');
 
   // Modal State
+  const [workspaceProjectId, setWorkspaceProjectId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [deletingProject, setDeletingProject] = useState<Project | null>(null);
@@ -247,10 +250,23 @@ export const ProjectsPage: React.FC = () => {
             Active
           </span>
         );
+      case 'TESTING':
+      case 'IN_REVIEW':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800 border border-purple-200">
+            In Review
+          </span>
+        );
       case 'ON_HOLD':
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
             On Hold
+          </span>
+        );
+      case 'CANCELLED':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200">
+            Cancelled
           </span>
         );
       case 'PLANNING':
@@ -314,8 +330,10 @@ export const ProjectsPage: React.FC = () => {
             <option value="ALL">All Project Statuses</option>
             <option value="PLANNING">Planning</option>
             <option value="IN_PROGRESS">Active (In Progress)</option>
+            <option value="IN_REVIEW">In Review</option>
             <option value="ON_HOLD">On Hold</option>
             <option value="COMPLETED">Completed</option>
+            <option value="CANCELLED">Cancelled</option>
           </select>
 
           {/* Priority Filter */}
@@ -363,17 +381,23 @@ export const ProjectsPage: React.FC = () => {
           projects.map((p) => (
             <div
               key={p.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4 hover:border-brand-300 transition group"
+              onClick={() => setWorkspaceProjectId(p.id)}
+              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4 hover:border-brand-300 hover:shadow-md transition group cursor-pointer"
             >
               {/* Header */}
               <div className="flex items-start justify-between">
                 <div>
-                  <div className="flex items-center gap-2 mb-1.5">
+                  <div className="flex flex-wrap items-center gap-2 mb-1.5">
                     <span className="font-mono text-xs font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
                       {p.projectId}
                     </span>
                     {getStatusBadge(p.status)}
                     {getPriorityBadge(p.priority)}
+                    {p.isOverdue && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                        <AlertTriangle className="w-2.5 h-2.5" /> Overdue
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-sm font-extrabold text-slate-900 group-hover:text-brand-700 transition">
                     {p.title}
@@ -454,9 +478,17 @@ export const ProjectsPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Super Admin Controls */}
-                {isAdmin && (
-                  <div className="flex items-center gap-1">
+                {/* Workspace & Admin/Manager Controls */}
+                <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceProjectId(p.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold text-[11px] transition"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>View Details</span>
+                  </button>
+                  {(isAdmin || p.canManage) && (
                     <button
                       onClick={() => openEditModal(p)}
                       className="p-1 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
@@ -464,6 +496,8 @@ export const ProjectsPage: React.FC = () => {
                     >
                       <Edit className="w-3.5 h-3.5" />
                     </button>
+                  )}
+                  {isAdmin && (
                     <button
                       onClick={() => setDeletingProject(p)}
                       className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
@@ -471,8 +505,8 @@ export const ProjectsPage: React.FC = () => {
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             </div>
           ))
@@ -593,8 +627,11 @@ export const ProjectsPage: React.FC = () => {
                   >
                     <option value="PLANNING">Planning</option>
                     <option value="IN_PROGRESS">Active (In Progress)</option>
+                    <option value="IN_REVIEW">In Review</option>
+                    <option value="TESTING">Testing / QA</option>
                     <option value="ON_HOLD">On Hold</option>
                     <option value="COMPLETED">Completed</option>
+                    <option value="CANCELLED">Cancelled</option>
                   </select>
                 </div>
               </div>
@@ -730,6 +767,30 @@ export const ProjectsPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Full Project Workspace Modal */}
+      {workspaceProjectId && (
+        <ProjectWorkspaceModal
+          key={workspaceProjectId}
+          projectId={workspaceProjectId}
+          currentUserId={user?.id}
+          userRole={user?.role}
+          staffList={staffList}
+          projectsList={projects.map((p) => ({
+            id: p.id,
+            projectId: p.projectId,
+            title: p.title,
+            status: p.status,
+          }))}
+          onClose={() => setWorkspaceProjectId(null)}
+          onProjectUpdated={fetchProjects}
+          onEditProjectDetails={(proj) => {
+            setWorkspaceProjectId(null);
+            openEditModal(proj);
+          }}
+          onToast={(type, text) => setToast({ type, message: text })}
+        />
       )}
 
       {/* Toast Notification */}

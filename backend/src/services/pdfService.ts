@@ -6,32 +6,52 @@ export interface CompanyBrandInfo {
   name: string;
   tagline: string;
   website: string;
+  crmUrl?: string;
   email: string;
   phone: string;
   address: string;
+  authorizedPersonName?: string;
   gstin: string;
   pan: string;
+  defaultGstRate?: number;
+  cgstRate?: number;
+  sgstRate?: number;
+  igstRate?: number;
   bankName: string;
   bankAccount: string;
+  bankAccountName?: string;
   bankIfsc: string;
   bankBranch: string;
   upiId: string;
+  logoPath?: string | null;
+  signaturePath?: string | null;
+  stampPath?: string | null;
 }
 
 export const DEFAULT_BRAND: CompanyBrandInfo = {
   name: 'CodesSeven Technologies',
   tagline: 'We Engineer Scalable Software, Cloud & AI Systems.',
   website: 'https://codesseven.com',
+  crmUrl: 'https://crm.codesseven.com',
   email: 'info@codesseven.com',
   phone: '+91 98765 43210',
   address: 'CodesSeven Tech Hub, Pune, Maharashtra 411001',
+  authorizedPersonName: 'Authorized Signatory',
   gstin: '27AAAAA0000A1Z5',
   pan: 'AAAAA0000A',
+  defaultGstRate: 18,
+  cgstRate: 9,
+  sgstRate: 9,
+  igstRate: 18,
   bankName: 'HDFC Bank',
   bankAccount: '50200012345678',
+  bankAccountName: 'CodesSeven Technologies',
   bankIfsc: 'HDFC0001234',
   bankBranch: 'Pune Central Branch',
   upiId: 'codesseven@upi',
+  logoPath: null,
+  signaturePath: null,
+  stampPath: null,
 };
 
 const STORAGE_DIR = path.resolve(__dirname, '../../storage');
@@ -39,7 +59,10 @@ if (!fs.existsSync(STORAGE_DIR)) {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
 }
 
-function getLogoPath(): string | null {
+function getLogoPath(brand?: CompanyBrandInfo): string | null {
+  if (brand?.logoPath && fs.existsSync(brand.logoPath)) {
+    return brand.logoPath;
+  }
   const potentialPaths = [
     path.resolve(__dirname, '../../../brand-assets/codesseven-logo.jpg'),
     path.resolve(__dirname, '../../brand-assets/codesseven-logo.jpg'),
@@ -50,6 +73,28 @@ function getLogoPath(): string | null {
     if (fs.existsSync(p)) return p;
   }
   return null;
+}
+
+function renderSignatoryVisuals(
+  doc: PDFKit.PDFDocument,
+  brand: CompanyBrandInfo,
+  x: number,
+  y: number
+): void {
+  if (brand.signaturePath && fs.existsSync(brand.signaturePath)) {
+    try {
+      doc.image(brand.signaturePath, x + 100, y + 6, { fit: [65, 32] });
+    } catch {
+      // Ignore corrupt signature image safely
+    }
+  }
+  if (brand.stampPath && fs.existsSync(brand.stampPath)) {
+    try {
+      doc.image(brand.stampPath, x + 172, y + 2, { fit: [42, 38] });
+    } catch {
+      // Ignore corrupt stamp image safely
+    }
+  }
 }
 
 export function numberToIndianWords(amount: number): string {
@@ -100,7 +145,7 @@ export class PDFService {
       doc.rect(0, 0, 595.28, 80).fill('#0f172a'); // Navy
 
       // Logo or Brand Name
-      const logoPath = getLogoPath();
+      const logoPath = getLogoPath(brand);
       if (logoPath) {
         try {
           doc.image(logoPath, 40, 15, { width: 140 });
@@ -189,10 +234,11 @@ export class PDFService {
       }
 
       // Signatures
-      const sigY = Math.min(doc.y + 10, 720);
-      doc.fillColor('#0f172a').fontSize(9).font('Helvetica-Bold').text('Authorized Signatory', 40, sigY);
+      const sigY = Math.min(doc.y + 10, 710);
+      doc.fillColor('#0f172a').fontSize(9).font('Helvetica-Bold').text(brand.authorizedPersonName || 'Authorized Signatory', 40, sigY);
       doc.text(brand.name, 40, sigY + 12);
       doc.font('Helvetica').fontSize(8).text('Engineering & Solutions Group', 40, sigY + 24);
+      renderSignatoryVisuals(doc, brand, 40, sigY);
 
       doc.font('Helvetica-Bold').text('Client Acceptance Signature', 380, sigY);
       doc.font('Helvetica').fontSize(8).text('Name & Stamp: ______________________', 380, sigY + 12);
@@ -238,7 +284,7 @@ export class PDFService {
       }
 
       // Logo
-      const logoPath = getLogoPath();
+      const logoPath = getLogoPath(brand);
       if (logoPath) {
         try {
           doc.image(logoPath, 36, 16, { width: 135 });
@@ -382,7 +428,7 @@ export class PDFService {
       doc.rect(36, currentY, 285, totalsBoxHeight).fillAndStroke('#ffffff', '#e2e8f0');
       doc.fillColor(primaryColor).fontSize(9).font('Helvetica-Bold').text('PAYMENT & BANKING DETAILS:', 46, currentY + 8);
       doc.font('Helvetica').fontSize(8).fillColor('#334155')
-        .text(`Account Name: ${brand.name}`, 46, currentY + 22)
+        .text(`Account Name: ${brand.bankAccountName || brand.name}`, 46, currentY + 22)
         .text(`Bank Name: ${brand.bankName} | Branch: ${brand.bankBranch}`, 46, currentY + 35)
         .text(`Account Number: ${brand.bankAccount}`, 46, currentY + 48)
         .text(`IFSC Code: ${brand.bankIfsc}`, 46, currentY + 61)
@@ -413,10 +459,11 @@ export class PDFService {
       // Dual Signatures
       const sigY = 720;
       doc.rect(36, sigY - 5, 230, 48).fillAndStroke('#ffffff', '#e2e8f0');
-      doc.fillColor(primaryColor).fontSize(8.5).font('Helvetica-Bold').text('For CodesSeven Technologies', 44, sigY);
+      doc.fillColor(primaryColor).fontSize(8.5).font('Helvetica-Bold').text(`For ${brand.name}`, 44, sigY);
       doc.font('Helvetica').fontSize(7.5).fillColor('#64748b')
-        .text('Authorized Signatory', 44, sigY + 12)
+        .text(brand.authorizedPersonName || 'Authorized Signatory', 44, sigY + 12)
         .text('Enterprise Systems & Solutions Group', 44, sigY + 24);
+      renderSignatoryVisuals(doc, brand, 36, sigY - 3);
 
       doc.rect(329, sigY - 5, 230, 48).fillAndStroke('#ffffff', '#e2e8f0');
       doc.fillColor(primaryColor).fontSize(8.5).font('Helvetica-Bold').text('Client Acceptance Confirmation', 337, sigY);
@@ -474,7 +521,7 @@ export class PDFService {
       }
 
       // Logo or Brand
-      const logoPath = getLogoPath();
+      const logoPath = getLogoPath(brand);
       if (logoPath) {
         try {
           doc.image(logoPath, 36, 16, { width: 135 });
@@ -607,7 +654,7 @@ export class PDFService {
       doc.rect(36, currentY, 285, totalsBoxHeight).fillAndStroke('#ffffff', '#e2e8f0');
       doc.fillColor(primaryColor).fontSize(9).font('Helvetica-Bold').text('PAYMENT & BANKING DETAILS:', 46, currentY + 8);
       doc.font('Helvetica').fontSize(8).fillColor('#334155')
-        .text(`Account Name: ${brand.name}`, 46, currentY + 22)
+        .text(`Account Name: ${brand.bankAccountName || brand.name}`, 46, currentY + 22)
         .text(`Bank: ${brand.bankName} | Branch: ${brand.bankBranch}`, 46, currentY + 35)
         .text(`Account Number: ${brand.bankAccount}`, 46, currentY + 48)
         .text(`IFSC Code: ${brand.bankIfsc}`, 46, currentY + 61)
@@ -640,10 +687,11 @@ export class PDFService {
       // Signatures
       const sigY = 720;
       doc.rect(36, sigY - 5, 230, 48).fillAndStroke('#ffffff', '#e2e8f0');
-      doc.fillColor(primaryColor).fontSize(8.5).font('Helvetica-Bold').text('For CodesSeven Technologies', 44, sigY);
+      doc.fillColor(primaryColor).fontSize(8.5).font('Helvetica-Bold').text(`For ${brand.name}`, 44, sigY);
       doc.font('Helvetica').fontSize(7.5).fillColor('#64748b')
-        .text('Authorized Signatory', 44, sigY + 12)
+        .text(brand.authorizedPersonName || 'Authorized Signatory', 44, sigY + 12)
         .text('Finance & Accounts Department', 44, sigY + 24);
+      renderSignatoryVisuals(doc, brand, 36, sigY - 3);
 
       doc.rect(329, sigY - 5, 230, 48).fillAndStroke('#ffffff', '#e2e8f0');
       doc.fillColor(primaryColor).fontSize(8.5).font('Helvetica-Bold').text('Digital Tax Invoice Verification', 337, sigY);
@@ -687,7 +735,7 @@ export class PDFService {
       doc.rect(0, 0, 595.28, 85).fill('#0f172a');
       doc.rect(0, 83, 595.28, 2).fill(bannerColor);
 
-      const logoPath = getLogoPath();
+      const logoPath = getLogoPath(brand);
       if (logoPath) {
         try {
           doc.image(logoPath, 36, 16, { width: 135 });
@@ -786,10 +834,11 @@ export class PDFService {
       // Signature
       const sigY = 720;
       doc.rect(36, sigY - 5, 230, 48).fillAndStroke('#ffffff', '#e2e8f0');
-      doc.fillColor('#0f172a').fontSize(8.5).font('Helvetica-Bold').text('For CodesSeven Technologies', 44, sigY);
+      doc.fillColor('#0f172a').fontSize(8.5).font('Helvetica-Bold').text(`For ${brand.name}`, 44, sigY);
       doc.font('Helvetica').fontSize(7.5).fillColor('#64748b')
-        .text('Authorized Signatory', 44, sigY + 12)
+        .text(brand.authorizedPersonName || 'Authorized Signatory', 44, sigY + 12)
         .text('Finance & Accounts Division', 44, sigY + 24);
+      renderSignatoryVisuals(doc, brand, 36, sigY - 3);
 
       doc.rect(329, sigY - 5, 230, 48).fillAndStroke('#ffffff', '#e2e8f0');
       doc.fillColor('#0f172a').fontSize(8.5).font('Helvetica-Bold').text('GST Compliance Declaration', 337, sigY);
@@ -846,7 +895,7 @@ export class PDFService {
 
       // --- PAGE 1 HEADER ---
       doc.rect(0, 0, pageWidth, 75).fill('#0f172a');
-      const logoPath = getLogoPath();
+      const logoPath = getLogoPath(brand);
       if (logoPath) {
         try {
           doc.image(logoPath, leftMargin, 14, { width: 130 });
@@ -1166,16 +1215,749 @@ export class PDFService {
         .text(`Reconciliation Timestamp: ${new Date().toISOString()} | Generated By: ${reportData.generatedBy || 'System Administrator'}`, leftMargin + 10, stampY + 32);
 
       // Authorized seal
-      doc.rect(contentWidth - 80, stampY + 2, 100, 38).stroke('#1575f7');
-      doc.fillColor('#1575f7').fontSize(7).font('Helvetica-Bold')
-        .text('CODESSEVEN CRM', contentWidth - 75, stampY + 7, { width: 90, align: 'center' })
-        .fontSize(6).font('Helvetica')
-        .text('VERIFIED MASTER AUDIT', contentWidth - 75, stampY + 17, { width: 90, align: 'center' })
-        .text('PUNE HEADQUARTERS', contentWidth - 75, stampY + 26, { width: 90, align: 'center' });
+      if (brand.stampPath && fs.existsSync(brand.stampPath)) {
+        try {
+          doc.image(brand.stampPath, contentWidth - 78, stampY + 1, { fit: [44, 42] });
+        } catch {
+          // ignore
+        }
+      }
+      if (brand.signaturePath && fs.existsSync(brand.signaturePath)) {
+        try {
+          doc.image(brand.signaturePath, contentWidth - 150, stampY + 6, { fit: [64, 34] });
+        } catch {
+          // ignore
+        }
+      }
+      if (!brand.stampPath) {
+        doc.rect(contentWidth - 80, stampY + 2, 100, 38).stroke('#1575f7');
+        doc.fillColor('#1575f7').fontSize(7).font('Helvetica-Bold')
+          .text(brand.name.toUpperCase().slice(0, 18), contentWidth - 75, stampY + 7, { width: 90, align: 'center' })
+          .fontSize(6).font('Helvetica')
+          .text('VERIFIED MASTER AUDIT', contentWidth - 75, stampY + 17, { width: 90, align: 'center' })
+          .text(brand.authorizedPersonName || 'AUTHORIZED SIGNATORY', contentWidth - 75, stampY + 26, { width: 90, align: 'center' });
+      }
 
       doc.end();
       stream.on('finish', () => resolve(filename));
       stream.on('error', reject);
+    });
+  }
+
+  /**
+   * Generate Official Payment Receipt PDF (CS-PAY-2026-XXXXXX)
+   */
+  static async generatePaymentReceiptPDF(
+    payment: any,
+    brand: CompanyBrandInfo = DEFAULT_BRAND
+  ): Promise<string> {
+    const filename = `Receipt-${payment.paymentId}.pdf`;
+    const outputPath = path.join(STORAGE_DIR, filename);
+
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 36, size: 'A4', bufferPages: true });
+      const stream = fs.createWriteStream(outputPath);
+      doc.pipe(stream);
+
+      const primaryColor = '#0f172a';
+      const accentColor = '#0284c7';
+      const emeraldColor = '#059669';
+
+      // Top Brand Header Banner
+      doc.rect(0, 0, 595.28, 90).fill(primaryColor);
+
+      const logoPath = getLogoPath(brand);
+      let textStartX = 36;
+      if (logoPath) {
+        try {
+          doc.rect(36, 18, 52, 52).fill('#ffffff');
+          doc.image(logoPath, 39, 21, { width: 46, height: 46 });
+          textStartX = 100;
+        } catch {
+          // Ignore missing/invalid logo safely
+        }
+      }
+
+      doc
+        .fillColor('#ffffff')
+        .fontSize(17)
+        .font('Helvetica-Bold')
+        .text(brand.name, textStartX, 20);
+      doc
+        .fillColor('#38bdf8')
+        .fontSize(8.5)
+        .font('Helvetica')
+        .text(brand.tagline, textStartX, 41);
+      doc
+        .fillColor('#cbd5e1')
+        .fontSize(7.5)
+        .text(`${brand.address} | GSTIN: ${brand.gstin} | PAN: ${brand.pan}`, textStartX, 55)
+        .text(`${brand.email} | ${brand.phone} | ${brand.website}`, textStartX, 67);
+
+      // Right Receipt Badge
+      doc
+        .fillColor('#38bdf8')
+        .fontSize(13)
+        .font('Helvetica-Bold')
+        .text('PAYMENT RECEIPT', 360, 22, { width: 199, align: 'right' });
+      doc
+        .fillColor('#ffffff')
+        .fontSize(10)
+        .font('Helvetica-Bold')
+        .text(payment.paymentId, 360, 41, { width: 199, align: 'right' });
+      doc
+        .fillColor('#cbd5e1')
+        .fontSize(8)
+        .font('Helvetica')
+        .text(
+          `Date: ${new Date(payment.paymentDate).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          })}`,
+          360,
+          57,
+          { width: 199, align: 'right' }
+        )
+        .text(`Status: ${String(payment.status || 'PENDING_VERIFICATION').replace(/_/g, ' ')}`, 360, 69, {
+          width: 199,
+          align: 'right',
+        });
+
+      let y = 108;
+
+      // Received From (Client) & Related Invoice Side-by-Side Cards
+      doc.rect(36, y, 255, 92).fillAndStroke('#f8fafc', '#cbd5e1');
+      doc
+        .fillColor(accentColor)
+        .fontSize(8)
+        .font('Helvetica-Bold')
+        .text('RECEIVED FROM (CLIENT)', 46, y + 8);
+      doc
+        .fillColor(primaryColor)
+        .fontSize(10)
+        .font('Helvetica-Bold')
+        .text(payment.client?.companyName || 'N/A', 46, y + 22, { width: 235 });
+      doc
+        .fillColor('#475569')
+        .fontSize(8)
+        .font('Helvetica')
+        .text(
+          `Contact: ${payment.client?.contactPerson || 'N/A'} | ID: ${payment.client?.clientId || 'N/A'}`,
+          46,
+          y + 38,
+          { width: 235 }
+        )
+        .text(`GSTIN: ${payment.client?.gstin || 'Unregistered'}`, 46, y + 51, { width: 235 })
+        .text(
+          payment.client?.billingAddress ||
+            [payment.client?.city, payment.client?.state].filter(Boolean).join(', ') ||
+            'India',
+          46,
+          y + 64,
+          { width: 235 }
+        );
+
+      doc.rect(304, y, 255, 92).fillAndStroke('#f8fafc', '#cbd5e1');
+      doc
+        .fillColor(accentColor)
+        .fontSize(8)
+        .font('Helvetica-Bold')
+        .text('INVOICE & TRANSACTION DETAILS', 314, y + 8);
+      doc
+        .fillColor(primaryColor)
+        .fontSize(9.5)
+        .font('Helvetica-Bold')
+        .text(`Invoice #: ${payment.invoice?.invoiceId || 'N/A'}`, 314, y + 22, { width: 235 });
+      doc
+        .fillColor('#475569')
+        .fontSize(8)
+        .font('Helvetica')
+        .text(
+          `Invoice Date: ${
+            payment.invoice?.invoiceDate
+              ? new Date(payment.invoice.invoiceDate).toLocaleDateString('en-IN')
+              : 'N/A'
+          }`,
+          314,
+          y + 37,
+          { width: 235 }
+        )
+        .text(`Method: ${String(payment.method || 'BANK_TRANSFER').replace(/_/g, ' ')}`, 314, y + 50, {
+          width: 235,
+        })
+        .text(`Bank UTR: ${payment.utrNumber || 'Not Provided'}`, 314, y + 63, { width: 235 })
+        .text(`Ref #: ${payment.referenceNumber || '—'}`, 314, y + 76, { width: 235 });
+
+      y += 110;
+
+      // Prominent Amount Received Highlight Box
+      doc.rect(36, y, 523, 58).fillAndStroke('#ecfdf5', '#6ee7b7');
+      doc
+        .fillColor('#065f46')
+        .fontSize(8.5)
+        .font('Helvetica-Bold')
+        .text('AMOUNT RECEIVED', 48, y + 10);
+      doc
+        .fillColor(emeraldColor)
+        .fontSize(20)
+        .font('Helvetica-Bold')
+        .text(
+          `INR ${Number(payment.amount || 0).toLocaleString('en-IN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`,
+          48,
+          y + 24
+        );
+      doc
+        .fillColor('#065f46')
+        .fontSize(8.5)
+        .font('Helvetica-Bold')
+        .text('Amount in Words:', 260, y + 12, { width: 288, align: 'right' });
+      doc
+        .fillColor('#064e3b')
+        .fontSize(8.5)
+        .font('Helvetica')
+        .text(numberToIndianWords(Number(payment.amount || 0)), 240, y + 26, {
+          width: 308,
+          align: 'right',
+        });
+
+      y += 74;
+
+      // Balance Breakdown Table
+      doc.rect(36, y, 523, 22).fill(primaryColor);
+      doc
+        .fillColor('#ffffff')
+        .fontSize(8.5)
+        .font('Helvetica-Bold')
+        .text('SETTLEMENT & BALANCE RECONCILIATION SUMMARY', 46, y + 6);
+      y += 22;
+
+      const rows = [
+        [
+          'Original Invoice Total',
+          `INR ${Number(payment.invoice?.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        ],
+        [
+          'Previous Outstanding Balance (Before This Receipt)',
+          `INR ${Number(payment.previousOutstanding ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        ],
+        [
+          'Amount Received Under This Receipt',
+          `- INR ${Number(payment.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        ],
+        [
+          'Remaining Outstanding Balance',
+          `INR ${Number(payment.remainingBalance ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        ],
+      ];
+
+      rows.forEach(([label, val], idx) => {
+        const isLast = idx === rows.length - 1;
+        doc.rect(36, y, 523, 22).fillAndStroke(isLast ? '#f1f5f9' : '#ffffff', '#e2e8f0');
+        doc
+          .fillColor(isLast ? primaryColor : '#334155')
+          .fontSize(8.5)
+          .font(isLast ? 'Helvetica-Bold' : 'Helvetica')
+          .text(label, 46, y + 6)
+          .fillColor(isLast && Number(payment.remainingBalance || 0) > 0 ? '#dc2626' : idx === 2 ? emeraldColor : primaryColor)
+          .font(isLast || idx === 2 ? 'Helvetica-Bold' : 'Helvetica')
+          .text(val, 360, y + 6, { width: 189, align: 'right' });
+        y += 22;
+      });
+
+      y += 16;
+
+      // Verification & Reconciliation Details Box
+      doc.rect(36, y, 523, 76).fillAndStroke('#f8fafc', '#cbd5e1');
+      doc
+        .fillColor(primaryColor)
+        .fontSize(8.5)
+        .font('Helvetica-Bold')
+        .text('VERIFICATION & RECONCILIATION LOG', 46, y + 8);
+      doc
+        .fillColor('#334155')
+        .fontSize(8)
+        .font('Helvetica')
+        .text(
+          `Verification Status: ${String(payment.status || 'PENDING_VERIFICATION').replace(/_/g, ' ')}`,
+          46,
+          y + 23
+        )
+        .text(`Recorded By: ${payment.recordedBy?.name || 'System'}`, 46, y + 36)
+        .text(
+          `Reconciled By: ${
+            payment.reconciledBy?.name
+              ? `${payment.reconciledBy.name} (${
+                  payment.reconciledAt
+                    ? new Date(payment.reconciledAt).toLocaleDateString('en-IN')
+                    : ''
+                })`
+              : 'Pending Bank Verification'
+          }`,
+          46,
+          y + 49
+        );
+
+      if (payment.reconciliationRemarks || payment.notes) {
+        doc
+          .fillColor('#475569')
+          .fontSize(7.5)
+          .text(
+            `Notes: ${(payment.reconciliationRemarks || payment.notes || '').slice(0, 140)}`,
+            290,
+            y + 23,
+            { width: 258 }
+          );
+      }
+
+      y += 98;
+
+      // Footer
+      doc
+        .fillColor('#64748b')
+        .fontSize(7.5)
+        .font('Helvetica')
+        .text(
+          'This is an official computer-generated Payment Receipt issued by CodesSeven Technologies CRM.',
+          36,
+          y,
+          { align: 'center', width: 523 }
+        )
+        .text(`Generated Timestamp: ${new Date().toISOString()}`, 36, y + 12, {
+          align: 'center',
+          width: 523,
+        });
+
+      doc.end();
+      stream.on('finish', () => resolve(filename));
+      stream.on('error', reject);
+    });
+  }
+
+  /**
+   * Generate private RBAC-protected Project Summary Report PDF as an in-memory Buffer
+   */
+  static async generateProjectReportPDF(reportData: {
+    project: any;
+    metrics: {
+      overallProgress: number;
+      milestonesTotal: number;
+      milestonesCompleted: number;
+      milestonesOverdue: number;
+      tasksTotal: number;
+      tasksCompleted: number;
+      tasksPending: number;
+      tasksOverdue: number;
+      estimatedBudget: number;
+      actualExpenses: number;
+      paymentsReceived: number;
+      outstandingAmount: number;
+      remainingBudget: number;
+      budgetUtilizationPercent: number;
+    };
+    employeePerformance: Array<{
+      name: string;
+      employeeId?: string;
+      projectRole: string;
+      assignedTasks: number;
+      completedTasks: number;
+      pendingTasks: number;
+      overdueTasks: number;
+      completionRate: number;
+    }>;
+    milestones: any[];
+    pendingAndOverdueTasks: any[];
+    generatedBy: string;
+  }, brand: CompanyBrandInfo = DEFAULT_BRAND): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 36, size: 'A4', bufferPages: true });
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      const fmtINR = (amt: number) =>
+        `Rs. ${Number(amt || 0).toLocaleString('en-IN', {
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
+        })}`;
+      const fmtDate = (d?: string | Date | null) =>
+        d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Not Set';
+
+      const { project, metrics, employeePerformance, milestones, pendingAndOverdueTasks, generatedBy } = reportData;
+
+      // Top Header Banner
+      doc.rect(0, 0, 595.28, 78).fill('#0f172a');
+      doc.rect(0, 76, 595.28, 2.5).fill('#0284c7');
+
+      const logoPath = getLogoPath(brand);
+      if (logoPath) {
+        try {
+          doc.image(logoPath, 36, 15, { width: 120 });
+        } catch {
+          doc.fillColor('#ffffff').fontSize(17).font('Helvetica-Bold').text(brand.name, 36, 20);
+        }
+      } else {
+        doc.fillColor('#ffffff').fontSize(17).font('Helvetica-Bold').text(brand.name, 36, 20);
+      }
+
+      doc
+        .fillColor('#ffffff')
+        .fontSize(13)
+        .font('Helvetica-Bold')
+        .text('PROJECT DELIVERY & PERFORMANCE REPORT', 200, 18, { align: 'right', width: 359 })
+        .fontSize(8.5)
+        .font('Helvetica')
+        .fillColor('#94a3b8')
+        .text(`${project.projectId}  |  Generated: ${fmtDate(new Date())}`, 200, 38, {
+          align: 'right',
+          width: 359,
+        })
+        .text(`Generated By: ${generatedBy}`, 200, 52, { align: 'right', width: 359 });
+
+      let y = 94;
+
+      // Project & Client Info Cards
+      doc.rect(36, y, 260, 74).fillAndStroke('#f8fafc', '#e2e8f0');
+      doc.fillColor('#0f172a').fontSize(9).font('Helvetica-Bold').text(project.title || 'Project', 44, y + 8, { width: 244 });
+      doc
+        .font('Helvetica')
+        .fontSize(8)
+        .fillColor('#475569')
+        .text(`Project ID: ${project.projectId}  |  Status: ${String(project.status).replace(/_/g, ' ')}`, 44, y + 25)
+        .text(`Project Manager: ${project.manager?.name || 'Unassigned'}`, 44, y + 38)
+        .text(`Timeline: ${fmtDate(project.startDate)} to ${fmtDate(project.targetEndDate)}`, 44, y + 51);
+
+      doc.rect(305, y, 254, 74).fillAndStroke('#f8fafc', '#e2e8f0');
+      doc.fillColor('#0f172a').fontSize(9).font('Helvetica-Bold').text('CLIENT INFORMATION', 313, y + 8);
+      doc
+        .font('Helvetica')
+        .fontSize(8)
+        .fillColor('#475569')
+        .text(`Company: ${project.client?.companyName || '-'}`, 313, y + 25, { width: 238 })
+        .text(`Contact: ${project.client?.contactPerson || '-'}`, 313, y + 38, { width: 238 })
+        .text(`Phone: ${project.client?.phone || '-'}`, 313, y + 51, { width: 238 });
+
+      y += 88;
+
+      // KPI Strip
+      const kpis = [
+        { label: 'OVERALL PROGRESS', val: `${metrics.overallProgress}%`, sub: `${metrics.milestonesCompleted}/${metrics.milestonesTotal} milestones` },
+        { label: 'TASKS COMPLETED', val: `${metrics.tasksCompleted}/${metrics.tasksTotal}`, sub: `${metrics.tasksOverdue} overdue` },
+        { label: 'ESTIMATED BUDGET', val: fmtINR(metrics.estimatedBudget), sub: `Utilization: ${metrics.budgetUtilizationPercent}%` },
+        { label: 'PAYMENTS RECEIVED', val: fmtINR(metrics.paymentsReceived), sub: `Due: ${fmtINR(metrics.outstandingAmount)}` },
+      ];
+      const cardW = 124;
+      kpis.forEach((k, idx) => {
+        const cx = 36 + idx * (cardW + 9);
+        doc.rect(cx, y, cardW, 48).fillAndStroke('#ffffff', '#cbd5e1');
+        doc.fillColor('#64748b').fontSize(6.5).font('Helvetica-Bold').text(k.label, cx + 8, y + 7);
+        doc.fillColor('#0f172a').fontSize(11).font('Helvetica-Bold').text(k.val, cx + 8, y + 18, { width: cardW - 14 });
+        doc.fillColor('#475569').fontSize(7).font('Helvetica').text(k.sub, cx + 8, y + 34, { width: cardW - 14 });
+      });
+
+      y += 64;
+
+      const ensurePage = (neededHeight: number) => {
+        if (y + neededHeight > 750) {
+          doc.addPage();
+          y = 42;
+        }
+      };
+
+      // Budget Breakdown Section
+      ensurePage(75);
+      doc.fillColor('#0f172a').fontSize(10).font('Helvetica-Bold').text('BUDGET & FINANCIAL UTILIZATION', 36, y);
+      y += 16;
+      doc.rect(36, y, 523, 36).fillAndStroke('#f8fafc', '#e2e8f0');
+      doc
+        .fontSize(8)
+        .font('Helvetica')
+        .fillColor('#334155')
+        .text(`Estimated Budget: ${fmtINR(metrics.estimatedBudget)}`, 44, y + 8)
+        .text(`Actual Expenses: ${fmtINR(metrics.actualExpenses)}`, 215, y + 8)
+        .text(`Remaining Budget: ${fmtINR(metrics.remainingBudget)}`, 390, y + 8)
+        .text(`Invoiced Payments Received: ${fmtINR(metrics.paymentsReceived)}`, 44, y + 22)
+        .text(`Outstanding Balance: ${fmtINR(metrics.outstandingAmount)}`, 215, y + 22)
+        .text(`Utilization: ${metrics.budgetUtilizationPercent}%`, 390, y + 22);
+      y += 50;
+
+      // Milestones Table
+      ensurePage(80);
+      doc.fillColor('#0f172a').fontSize(10).font('Helvetica-Bold').text(`PROJECT MILESTONES (${milestones.length})`, 36, y);
+      y += 15;
+      doc.rect(36, y, 523, 18).fill('#0f172a');
+      doc
+        .fillColor('#ffffff')
+        .fontSize(7.5)
+        .font('Helvetica-Bold')
+        .text('MILESTONE', 42, y + 5)
+        .text('DATES', 245, y + 5)
+        .text('STATUS', 375, y + 5)
+        .text('PROGRESS', 465, y + 5);
+      y += 18;
+
+      if (milestones.length === 0) {
+        doc.rect(36, y, 523, 20).fillAndStroke('#ffffff', '#e2e8f0');
+        doc.fillColor('#64748b').fontSize(8).font('Helvetica').text('No milestones configured for this project.', 42, y + 6);
+        y += 24;
+      } else {
+        for (const m of milestones) {
+          ensurePage(24);
+          doc.rect(36, y, 523, 20).fillAndStroke('#ffffff', '#e2e8f0');
+          doc
+            .fillColor('#0f172a')
+            .fontSize(7.8)
+            .font('Helvetica-Bold')
+            .text((m.title || '-').slice(0, 42), 42, y + 6, { width: 198 });
+          doc
+            .font('Helvetica')
+            .fillColor('#475569')
+            .text(`${fmtDate(m.startDate)} - ${fmtDate(m.dueDate)}`, 245, y + 6, { width: 125 })
+            .text(String(m.status || 'PENDING').replace(/_/g, ' '), 375, y + 6, { width: 82 })
+            .text(`${m.progressPercent ?? (m.status === 'COMPLETED' ? 100 : 0)}%`, 465, y + 6);
+          y += 20;
+        }
+      }
+      y += 14;
+
+      // Employee-wise Performance Table
+      ensurePage(80);
+      doc.fillColor('#0f172a').fontSize(10).font('Helvetica-Bold').text(`TEAM & EMPLOYEE PERFORMANCE (${employeePerformance.length})`, 36, y);
+      y += 15;
+      doc.rect(36, y, 523, 18).fill('#0f172a');
+      doc
+        .fillColor('#ffffff')
+        .fontSize(7.5)
+        .font('Helvetica-Bold')
+        .text('EMPLOYEE', 42, y + 5)
+        .text('PROJECT ROLE', 200, y + 5)
+        .text('ASSIGNED', 320, y + 5)
+        .text('COMPLETED', 385, y + 5)
+        .text('OVERDUE', 450, y + 5)
+        .text('RATE', 510, y + 5);
+      y += 18;
+
+      if (employeePerformance.length === 0) {
+        doc.rect(36, y, 523, 20).fillAndStroke('#ffffff', '#e2e8f0');
+        doc.fillColor('#64748b').fontSize(8).font('Helvetica').text('No team members recorded yet.', 42, y + 6);
+        y += 24;
+      } else {
+        for (const emp of employeePerformance) {
+          ensurePage(24);
+          doc.rect(36, y, 523, 20).fillAndStroke('#ffffff', '#e2e8f0');
+          doc
+            .fillColor('#0f172a')
+            .fontSize(7.8)
+            .font('Helvetica-Bold')
+            .text(`${emp.name}${emp.employeeId ? ` (${emp.employeeId})` : ''}`.slice(0, 32), 42, y + 6, { width: 152 });
+          doc
+            .font('Helvetica')
+            .fillColor('#475569')
+            .text((emp.projectRole || 'Team Member').slice(0, 22), 200, y + 6, { width: 115 })
+            .text(String(emp.assignedTasks), 320, y + 6)
+            .text(String(emp.completedTasks), 385, y + 6)
+            .fillColor(emp.overdueTasks > 0 ? '#dc2626' : '#475569')
+            .text(String(emp.overdueTasks), 450, y + 6)
+            .fillColor('#0f172a')
+            .text(`${emp.completionRate}%`, 510, y + 6);
+          y += 20;
+        }
+      }
+      y += 14;
+
+      // Pending / Overdue Deliverables
+      if (pendingAndOverdueTasks.length > 0) {
+        ensurePage(70);
+        doc.fillColor('#0f172a').fontSize(10).font('Helvetica-Bold').text(`PENDING & OVERDUE DELIVERABLES (${pendingAndOverdueTasks.length})`, 36, y);
+        y += 15;
+        doc.rect(36, y, 523, 18).fill('#0f172a');
+        doc
+          .fillColor('#ffffff')
+          .fontSize(7.5)
+          .font('Helvetica-Bold')
+          .text('TASK', 42, y + 5)
+          .text('PRIORITY', 270, y + 5)
+          .text('DUE DATE', 350, y + 5)
+          .text('STATUS', 450, y + 5);
+        y += 18;
+        for (const t of pendingAndOverdueTasks.slice(0, 20)) {
+          ensurePage(22);
+          doc.rect(36, y, 523, 20).fillAndStroke('#ffffff', '#e2e8f0');
+          doc
+            .fillColor('#0f172a')
+            .fontSize(7.8)
+            .font('Helvetica')
+            .text(`${t.taskId || ''} ${t.title || ''}`.slice(0, 44), 42, y + 6, { width: 222 })
+            .text(String(t.priority || 'MEDIUM'), 270, y + 6)
+            .fillColor(t.isOverdue ? '#dc2626' : '#475569')
+            .text(fmtDate(t.dueDate), 350, y + 6)
+            .text(String(t.status || 'TODO').replace(/_/g, ' '), 450, y + 6);
+          y += 20;
+        }
+      }
+
+      const pageCount = doc.bufferedPageRange().count;
+      for (let i = 0; i < pageCount; i++) {
+        doc.switchToPage(i);
+        doc.rect(36, 780, 523, 0.5).fill('#e2e8f0');
+        doc
+          .fillColor('#94a3b8')
+          .fontSize(7)
+          .font('Helvetica')
+          .text(`CodesSeven Technologies CRM | Project Delivery Report: ${project.projectId}`, 36, 786)
+          .text(`Page ${i + 1} of ${pageCount}`, 36, 786, { align: 'right', width: 523 });
+      }
+
+      doc.end();
+    });
+  }
+
+  /**
+   * Generate RBAC-protected System Audit Logs PDF Report as an in-memory Buffer
+   */
+  static async generateAuditLogsReportPDF(payload: {
+    logs: Array<{
+      createdAt: Date | string;
+      operator: string;
+      employeeId?: string;
+      role?: string;
+      action: string;
+      entity: string;
+      entityId?: string | null;
+      ipAddress?: string | null;
+      deviceSummary?: string;
+      snapshotSummary?: string;
+    }>;
+    filterSummary: string;
+    dateRangeLabel: string;
+    generatedBy: string;
+  }, brand: CompanyBrandInfo = DEFAULT_BRAND): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 32, size: 'A4', layout: 'landscape', bufferPages: true });
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      // Header Banner (Landscape A4 width ~841.89)
+      doc.rect(0, 0, 841.89, 72).fill('#0f172a');
+      doc.rect(0, 70, 841.89, 2).fill('#0284c7');
+
+      const logoPath = getLogoPath(brand);
+      if (logoPath) {
+        try {
+          doc.image(logoPath, 32, 14, { width: 110 });
+        } catch {
+          doc.fillColor('#ffffff').fontSize(16).font('Helvetica-Bold').text(brand.name, 32, 20);
+        }
+      } else {
+        doc.fillColor('#ffffff').fontSize(16).font('Helvetica-Bold').text(brand.name, 32, 20);
+      }
+
+      doc
+        .fillColor('#ffffff')
+        .fontSize(13)
+        .font('Helvetica-Bold')
+        .text('SYSTEM AUDIT TRAIL & SECURITY LOGS REPORT', 250, 16, { align: 'right', width: 559 })
+        .fontSize(8)
+        .font('Helvetica')
+        .fillColor('#94a3b8')
+        .text(`Generated: ${new Date().toLocaleString('en-IN')}  |  Exported By: ${payload.generatedBy}`, 250, 35, {
+          align: 'right',
+          width: 559,
+        })
+        .text(`Records Included: ${payload.logs.length}`, 250, 48, { align: 'right', width: 559 });
+
+      let y = 84;
+      doc.rect(32, y, 777, 34).fillAndStroke('#f8fafc', '#cbd5e1');
+      doc
+        .fillColor('#0f172a')
+        .fontSize(8)
+        .font('Helvetica-Bold')
+        .text(`Date Range: `, 40, y + 7, { continued: true })
+        .font('Helvetica')
+        .fillColor('#334155')
+        .text(payload.dateRangeLabel);
+      doc
+        .fillColor('#0f172a')
+        .font('Helvetica-Bold')
+        .text(`Applied Filters: `, 40, y + 19, { continued: true })
+        .font('Helvetica')
+        .fillColor('#334155')
+        .text(payload.filterSummary.slice(0, 160), { width: 700 });
+
+      y += 44;
+
+      const drawHeader = () => {
+        doc.rect(32, y, 777, 18).fill('#0f172a');
+        doc
+          .fillColor('#ffffff')
+          .fontSize(7.2)
+          .font('Helvetica-Bold')
+          .text('TIMESTAMP', 38, y + 5)
+          .text('OPERATOR / EMP ID', 142, y + 5)
+          .text('ROLE', 270, y + 5)
+          .text('ACTION', 340, y + 5)
+          .text('MODULE / RECORD', 435, y + 5)
+          .text('IP / DEVICE', 565, y + 5)
+          .text('EVENT SNAPSHOT', 680, y + 5);
+        y += 18;
+      };
+
+      drawHeader();
+
+      if (payload.logs.length === 0) {
+        doc.rect(32, y, 777, 24).fillAndStroke('#ffffff', '#e2e8f0');
+        doc.fillColor('#64748b').fontSize(8).font('Helvetica').text('No audit log records match the selected filters.', 40, y + 8);
+      } else {
+        for (const item of payload.logs) {
+          if (y > 540) {
+            doc.addPage();
+            y = 36;
+            drawHeader();
+          }
+          doc.rect(32, y, 777, 22).fillAndStroke('#ffffff', '#e2e8f0');
+          doc
+            .fillColor('#334155')
+            .fontSize(6.8)
+            .font('Helvetica')
+            .text(new Date(item.createdAt).toLocaleString('en-IN'), 38, y + 7, { width: 100 })
+            .font('Helvetica-Bold')
+            .fillColor('#0f172a')
+            .text(`${item.operator}${item.employeeId ? ` (${item.employeeId})` : ''}`.slice(0, 28), 142, y + 7, { width: 124 })
+            .font('Helvetica')
+            .fillColor('#475569')
+            .text(String(item.role || 'SYSTEM').slice(0, 15), 270, y + 7, { width: 66 })
+            .font('Helvetica-Bold')
+            .fillColor(item.action.includes('FAIL') || item.action.includes('DELETE') ? '#dc2626' : '#0369a1')
+            .text(item.action.slice(0, 20), 340, y + 7, { width: 92 })
+            .fillColor('#0f172a')
+            .font('Helvetica')
+            .text(`${item.entity}${item.entityId ? ` #${String(item.entityId).slice(0, 10)}` : ''}`.slice(0, 26), 435, y + 7, { width: 126 })
+            .fillColor('#475569')
+            .text(`${item.ipAddress || '127.0.0.1'} • ${item.deviceSummary || ''}`.slice(0, 24), 565, y + 7, { width: 112 })
+            .text((item.snapshotSummary || '—').slice(0, 28), 680, y + 7, { width: 125 });
+          y += 22;
+        }
+      }
+
+      const pages = doc.bufferedPageRange().count;
+      for (let i = 0; i < pages; i++) {
+        doc.switchToPage(i);
+        doc.rect(32, 566, 777, 0.5).fill('#e2e8f0');
+        doc
+          .fillColor('#94a3b8')
+          .fontSize(7)
+          .font('Helvetica')
+          .text('CodesSeven Technologies CRM | Immutable Security & Compliance Audit Export', 32, 572)
+          .text(`Page ${i + 1} of ${pages}`, 32, 572, { align: 'right', width: 777 });
+      }
+
+      doc.end();
     });
   }
 }
