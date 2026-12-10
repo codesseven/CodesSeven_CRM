@@ -112,6 +112,12 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
     reportingManagerId: prof?.reportingManagerId || '',
     employmentStatus:
       prof?.employmentStatus || (employee?.isActive === false ? 'INACTIVE' : 'ACTIVE'),
+    employmentType: prof?.employmentType || 'FULL_TIME',
+    personalEmail: prof?.personalEmail || '',
+    workLocation: prof?.workLocation || 'Pune, Maharashtra',
+    monthlySalary: prof?.monthlySalary != null ? String(prof.monthlySalary) : '',
+    probationPeriod: prof?.probationPeriod || '3 Months',
+    bloodGroup: prof?.bloodGroup || '',
     address: prof?.address || '',
     emergencyContact: prof?.emergencyContact || '',
     notes: prof?.notes || '',
@@ -138,6 +144,12 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
           joiningDate: formData.joiningDate || null,
           reportingManagerId: formData.reportingManagerId || null,
           employmentStatus: formData.employmentStatus,
+          employmentType: formData.employmentType,
+          personalEmail: formData.personalEmail.trim() || null,
+          workLocation: formData.workLocation.trim() || null,
+          monthlySalary: formData.monthlySalary ? Number(formData.monthlySalary) : null,
+          probationPeriod: formData.probationPeriod.trim() || null,
+          bloodGroup: formData.bloodGroup.trim() || null,
           address: formData.address.trim() || null,
           emergencyContact: formData.emergencyContact.trim() || null,
           notes: formData.notes.trim() || null,
@@ -154,6 +166,12 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
           joiningDate: formData.joiningDate || null,
           reportingManagerId: formData.reportingManagerId || null,
           employmentStatus: formData.employmentStatus,
+          employmentType: formData.employmentType,
+          personalEmail: formData.personalEmail.trim() || null,
+          workLocation: formData.workLocation.trim() || null,
+          monthlySalary: formData.monthlySalary ? Number(formData.monthlySalary) : null,
+          probationPeriod: formData.probationPeriod.trim() || null,
+          bloodGroup: formData.bloodGroup.trim() || null,
           address: formData.address.trim() || null,
           emergencyContact: formData.emergencyContact.trim() || null,
           notes: formData.notes.trim() || null,
@@ -318,6 +336,65 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                 <option value="INACTIVE">Inactive</option>
                 <option value="TERMINATED">Terminated</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Employment Type</label>
+              <select
+                value={formData.employmentType}
+                onChange={(e) => setFormData({ ...formData, employmentType: e.target.value })}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500 bg-white font-semibold"
+              >
+                <option value="FULL_TIME">Full-time</option>
+                <option value="PART_TIME">Part-time</option>
+                <option value="INTERN">Intern</option>
+                <option value="CONTRACT">Contract</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Work Location</label>
+              <input
+                type="text"
+                value={formData.workLocation}
+                onChange={(e) => setFormData({ ...formData, workLocation: e.target.value })}
+                placeholder="Pune, Maharashtra"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Monthly Salary / Stipend (₹)</label>
+              <input
+                type="number"
+                min={0}
+                value={formData.monthlySalary}
+                onChange={(e) => setFormData({ ...formData, monthlySalary: e.target.value })}
+                placeholder="e.g. 55000"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Personal Email</label>
+              <input
+                type="email"
+                value={formData.personalEmail}
+                onChange={(e) => setFormData({ ...formData, personalEmail: e.target.value })}
+                placeholder="personal@gmail.com"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Blood Group</label>
+              <input
+                type="text"
+                value={formData.bloodGroup}
+                onChange={(e) => setFormData({ ...formData, bloodGroup: e.target.value })}
+                placeholder="e.g. O+, B+"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:border-brand-500"
+              />
             </div>
 
             <div>

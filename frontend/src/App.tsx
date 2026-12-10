@@ -20,6 +20,8 @@ import { ClientPortalPage } from './pages/ClientPortalPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
+import { EmployeeDocumentsPage } from './pages/EmployeeDocumentsPage';
+import { MyDocumentsPage } from './pages/MyDocumentsPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -260,6 +262,22 @@ export const App: React.FC = () => {
               element={
                 <ProtectedRoute moduleKey="EMPLOYEES">
                   <EmployeesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/employee-documents"
+              element={
+                <ProtectedRoute moduleKey="EMPLOYEE_DOCUMENTS">
+                  <EmployeeDocumentsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/my-documents"
+              element={
+                <ProtectedRoute roles={['SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER', 'EMPLOYEE', 'ACCOUNTS']}>
+                  <MyDocumentsPage />
                 </ProtectedRoute>
               }
             />

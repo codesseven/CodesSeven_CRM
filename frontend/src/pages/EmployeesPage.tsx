@@ -15,6 +15,7 @@ import {
   X,
   Users,
   AlertCircle,
+  FileBadge2,
 } from 'lucide-react';
 import { Toast } from '../components/leads/LeadModals';
 import {
@@ -34,7 +35,8 @@ const STATUS_BADGE: Record<string, string> = {
 
 export const EmployeesPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user: currentUser, isSuperAdmin } = useAuth();
+  const { user: currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const canViewHrDocs = hasPermission('EMPLOYEE_DOCUMENTS', 'view');
 
   const [employees, setEmployees] = useState<User[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
@@ -127,16 +129,28 @@ export const EmployeesPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            setEditingEmployee(null);
-            setIsFormOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Employee</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canViewHrDocs && (
+            <button
+              type="button"
+              onClick={() => navigate('/employee-documents')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-sm transition"
+            >
+              <FileBadge2 className="w-4 h-4" />
+              <span>HR Document Generator</span>
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setEditingEmployee(null);
+              setIsFormOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Employee</span>
+          </button>
+        </div>
       </div>
 
       {/* Search & Filter Bar */}
@@ -334,6 +348,17 @@ export const EmployeesPage: React.FC = () => {
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
+
+                          {canViewHrDocs && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/employee-documents?employeeId=${emp.id}`)}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 transition"
+                              title="Generate HR Documents"
+                            >
+                              <FileBadge2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
                           {canManageRow && (
                             <>

@@ -33,6 +33,8 @@ export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PARTIALLY_PAID' | 'PAID' | 'OV
 
 export type ProjectStatus = 'PLANNING' | 'IN_PROGRESS' | 'TESTING' | 'IN_REVIEW' | 'ON_HOLD' | 'COMPLETED' | 'CANCELLED';
 
+export type HrEmploymentType = 'FULL_TIME' | 'PART_TIME' | 'INTERN' | 'CONTRACT';
+
 export interface EmployeeProfileData {
   id: string;
   userId?: string;
@@ -48,9 +50,145 @@ export interface EmployeeProfileData {
     role?: Role;
   } | null;
   employmentStatus?: string;
+  employmentType?: HrEmploymentType | string;
+  personalEmail?: string | null;
+  workLocation?: string | null;
+  monthlySalary?: number | null;
+  ctcAnnual?: number | null;
+  internshipDuration?: string | null;
+  internshipEndDate?: string | null;
+  probationPeriod?: string | null;
+  lastWorkingDate?: string | null;
+  relievingDate?: string | null;
+  bloodGroup?: string | null;
+  authorizedSignatory?: string | null;
+  signatoryDesignation?: string | null;
   address?: string | null;
   emergencyContact?: string | null;
   notes?: string | null;
+  updatedAt?: string;
+}
+
+export interface HrDocExtraField {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'date' | 'textarea';
+  placeholder?: string;
+  defaultValue?: string;
+  profileFieldKey?: string;
+}
+
+export interface EmployeeDocumentTemplate {
+  id: string;
+  templateKey: string;
+  name: string;
+  category: string;
+  description?: string | null;
+  subjectLine?: string | null;
+  bodyTemplate: string;
+  termsTemplate?: string | null;
+  pageFormat: 'A4' | 'CR80';
+  requiresApproval: boolean;
+  applicableTypes: string[];
+  extraFields: HrDocExtraField[];
+  customBranding?: Record<string, unknown> | null;
+  isActive: boolean;
+  isSystem: boolean;
+  displayOrder: number;
+  eligible?: boolean;
+  missingExtraCount?: number;
+  updatedAt?: string;
+}
+
+export interface EmployeeGeneratedDocument {
+  id: string;
+  documentNumber: string;
+  employeeUserId: string;
+  templateId?: string | null;
+  templateKey: string;
+  title: string;
+  category: string;
+  pageFormat: 'A4' | 'CR80';
+  status: ApprovalStatus;
+  requiresApproval: boolean;
+  isIssued: boolean;
+  resolvedSubject?: string | null;
+  resolvedBody: string;
+  resolvedTerms?: string | null;
+  placeholders?: Record<string, string>;
+  qrDataUrl?: string | null;
+  brandSummary?: {
+    name: string;
+    tagline?: string;
+    address: string;
+    phone?: string;
+    email?: string;
+    website?: string;
+    authorizedSignatory: string;
+    signatoryDesignation: string;
+    hasLogo: boolean;
+    hasSignature: boolean;
+    hasStamp: boolean;
+  };
+  pdfPath?: string | null;
+  approvalComments?: string | null;
+  approvedAt?: string | null;
+  issuedAt?: string | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
+  createdAt: string;
+  employeeUser?: {
+    id: string;
+    employeeId?: string | null;
+    name: string;
+    email?: string;
+    phone?: string | null;
+    avatarUrl?: string | null;
+    employeeProfile?: {
+      designation?: string;
+      department?: string;
+      employmentType?: string;
+    } | null;
+  };
+  generatedBy?: { id: string; name: string; employeeId?: string | null } | null;
+  approvedBy?: { id: string; name: string; employeeId?: string | null } | null;
+  cancelledBy?: { id: string; name: string; employeeId?: string | null } | null;
+}
+
+export interface EmployeeDocumentPreviewData {
+  template: EmployeeDocumentTemplate;
+  employee: {
+    id: string;
+    employeeId?: string | null;
+    name: string;
+    email: string;
+    phone?: string | null;
+    avatarUrl?: string | null;
+    designation: string;
+    department: string;
+    employmentType: string;
+  };
+  pageFormat: 'A4' | 'CR80';
+  isIssued: boolean;
+  resolvedSubject: string;
+  resolvedBody: string;
+  resolvedTerms: string;
+  placeholders: Record<string, string>;
+  qrDataUrl?: string | null;
+  missingExtraFields: HrDocExtraField[];
+  brandSummary: {
+    name: string;
+    tagline?: string;
+    address: string;
+    phone?: string;
+    email?: string;
+    website?: string;
+    authorizedSignatory: string;
+    signatoryDesignation: string;
+    hasLogo: boolean;
+    hasSignature: boolean;
+    hasStamp: boolean;
+  };
 }
 
 export interface User {
@@ -66,6 +204,7 @@ export interface User {
   isActive?: boolean;
   deletedAt?: string | null;
   createdAt?: string;
+  updatedAt?: string;
   employeeProfile?: EmployeeProfileData | null;
   _count?: {
     assignedLeads?: number;
@@ -867,6 +1006,7 @@ export type ModuleKey =
   | 'REPORTS'
   | 'COMMUNICATIONS'
   | 'EMPLOYEES'
+  | 'EMPLOYEE_DOCUMENTS'
   | 'ROLE_ACCESS_POLICY'
   | 'CATALOG'
   | 'AUDIT_LOGS'

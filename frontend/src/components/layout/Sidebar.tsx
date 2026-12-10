@@ -20,6 +20,7 @@ import {
   Building2,
   LifeBuoy,
   UserCheck,
+  FileBadge2,
   X
 } from 'lucide-react';
 
@@ -47,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onClose }) => {
   const canViewManagement =
     isSuperAdmin ||
     hasPermission('EMPLOYEES', 'view') ||
+    hasPermission('EMPLOYEE_DOCUMENTS', 'view') ||
     hasPermission('CATALOG', 'view') ||
     hasPermission('AUDIT_LOGS', 'view') ||
     hasAnySettingsPermission();
@@ -278,6 +280,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onClose }) => {
                       <span>Employees & Directory</span>
                     </NavLink>
                   )}
+                  {hasPermission('EMPLOYEE_DOCUMENTS', 'view') && (
+                    <NavLink to="/employee-documents" className={navItemClass} onClick={handleLinkClick}>
+                      <FileBadge2 className="w-4 h-4" />
+                      <span>Employee Documents</span>
+                    </NavLink>
+                  )}
                   {isSuperAdmin && (
                     <NavLink to="/rbac-policies" className={navItemClass} onClick={handleLinkClick}>
                       <ShieldCheck className="w-4 h-4 text-accent-cyan" />
@@ -305,6 +313,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onClose }) => {
                 </nav>
               </div>
             )}
+
+            {/* Self-Service Issued Documents (All Staff including Employee Role) */}
+            <div>
+              <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Self-Service</p>
+              <nav className="space-y-1">
+                <NavLink to="/my-documents" className={navItemClass} onClick={handleLinkClick}>
+                  <FileBadge2 className="w-4 h-4" />
+                  <span>My HR Documents</span>
+                </NavLink>
+              </nav>
+            </div>
           </>
         )}
       </div>

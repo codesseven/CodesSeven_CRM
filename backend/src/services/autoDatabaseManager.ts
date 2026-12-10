@@ -3,6 +3,7 @@ import { BackupService } from './backupService';
 import { SettingsService } from './settingsService';
 import { RbacService } from './rbacService';
 import { ClientRbacService } from './clientRbacService';
+import { EmployeeDocumentService } from './employeeDocumentService';
 import { runRealDataSeed } from '../seed/seedRealData';
 import { runRemainingModulesSeed } from '../seed/seedRemainingModules';
 import { execSync } from 'child_process';
@@ -58,6 +59,7 @@ export class AutoDatabaseManager {
     await SettingsService.ensureDefaultSettings();
     await RbacService.ensureDefaultPolicies();
     await ClientRbacService.ensureDefaultClientPolicies();
+    await EmployeeDocumentService.ensureDefaultTemplates();
 
     // 5. Schedule automated daily & weekly database backups
     await this.startAutoBackupScheduler();

@@ -17,7 +17,8 @@ export type EntityIdType =
   | 'CREDIT_NOTE'
   | 'DEBIT_NOTE'
   | 'REMINDER'
-  | 'RECURRING_INVOICE';
+  | 'RECURRING_INVOICE'
+  | 'HR_DOCUMENT';
 
 interface IdRule {
   prefix: string;
@@ -43,6 +44,7 @@ const ID_CONFIG: Record<EntityIdType, IdRule> = {
   DEBIT_NOTE: { prefix: 'CS-DN', hasYear: true, padding: 6 },
   REMINDER: { prefix: 'CS-REM', hasYear: true, padding: 6 },
   RECURRING_INVOICE: { prefix: 'CS-REC', hasYear: true, padding: 6 },
+  HR_DOCUMENT: { prefix: 'CS-HRD', hasYear: true, padding: 6 },
 };
 
 /**

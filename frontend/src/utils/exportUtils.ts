@@ -124,7 +124,8 @@ export const downloadEntityExport = async (
 export const downloadAuthenticatedPdf = async (
   endpoint: string,
   fallbackFilename: string,
-  method: 'post' | 'get' = 'post'
+  method: 'post' | 'get' = 'post',
+  payload: Record<string, any> = {}
 ): Promise<string> => {
   try {
     const response =
@@ -133,14 +134,10 @@ export const downloadAuthenticatedPdf = async (
             responseType: 'blob',
             headers: { Accept: 'application/pdf' },
           })
-        : await api.post(
-            endpoint,
-            {},
-            {
-              responseType: 'blob',
-              headers: { Accept: 'application/pdf' },
-            }
-          );
+        : await api.post(endpoint, payload, {
+            responseType: 'blob',
+            headers: { Accept: 'application/pdf' },
+          });
 
     const contentType = (response.headers?.['content-type'] || response.data?.type || '').toLowerCase();
     if (contentType.includes('application/json')) {
@@ -165,18 +162,23 @@ export const downloadAuthenticatedPdf = async (
     }
 
     const blob = new Blob([response.data], { type: 'application/pdf' });
+    if (blob.size === 0) {
+      throw new Error('Downloaded PDF file is empty');
+    }
+
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = blobUrl;
     link.setAttribute('download', filename);
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     link.remove();
-    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 2500);
 
     return filename;
   } catch (error: any) {
-    let message = error?.message || 'Failed to download invoice PDF';
+    let message = error?.message || 'Failed to download PDF';
     if (error?.response?.data instanceof Blob) {
       try {
         const text = await error.response.data.text();
@@ -193,26 +195,69 @@ export const downloadAuthenticatedPdf = async (
 };
 
 /**
- * Fetch an authenticated PDF Blob and open it in a print-ready preview tab.
+ * Fetch an authenticated PDF Blob and print directly via a hidden iframe (no popup tab required).
  */
-export const printAuthenticatedPdf = async (endpoint: string): Promise<void> => {
-  const response = await api.post(
-    endpoint,
-    {},
-    { responseType: 'blob', headers: { Accept: 'application/pdf' } }
-  );
+export const printAuthenticatedPdf = async (
+  endpoint: string,
+  method: 'post' | 'get' = 'post',
+  payload: Record<string, any> = {}
+): Promise<void> => {
+  const response =
+    method === 'get'
+      ? await api.get(endpoint, {
+          responseType: 'blob',
+          headers: { Accept: 'application/pdf' },
+        })
+      : await api.post(endpoint, payload, {
+          responseType: 'blob',
+          headers: { Accept: 'application/pdf' },
+        });
+
+  const contentType = (response.headers?.['content-type'] || response.data?.type || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    const text = await (response.data as Blob).text();
+    try {
+      const parsed = JSON.parse(text);
+      throw new Error(parsed?.message || 'Failed to load PDF for printing');
+    } catch {
+      throw new Error('Failed to load PDF for printing');
+    }
+  }
+
   const blob = new Blob([response.data], { type: 'application/pdf' });
   const blobUrl = window.URL.createObjectURL(blob);
-  const printWin = window.open(blobUrl, '_blank');
-  if (printWin) {
-    printWin.addEventListener('load', () => {
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.src = blobUrl;
+
+  const cleanup = () => {
+    setTimeout(() => {
       try {
-        printWin.focus();
-        printWin.print();
+        iframe.remove();
+        window.URL.revokeObjectURL(blobUrl);
       } catch {
-        // Ignore cross-browser print focus restrictions
+        // ignore cleanup error
       }
-    });
-  }
-  setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60000);
+    }, 60000);
+  };
+
+  iframe.onload = () => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      cleanup();
+    } catch {
+      const fallbackWin = window.open(blobUrl, '_blank');
+      if (fallbackWin) fallbackWin.focus();
+      cleanup();
+    }
+  };
+
+  document.body.appendChild(iframe);
 };

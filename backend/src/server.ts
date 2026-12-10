@@ -28,6 +28,7 @@ import integrationRoutes from './routes/integrationRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import reportRoutes from './routes/reportRoutes';
 import rbacRoutes from './routes/rbacRoutes';
+import employeeDocumentRoutes from './routes/employeeDocumentRoutes';
 import { SettingsController } from './controllers/settingsController';
 
 const app = express();
@@ -55,6 +56,7 @@ app.use(
       }
     },
     credentials: true,
+    exposedHeaders: ['Content-Disposition', 'Content-Type', 'X-Document-Id', 'X-Document-Number'],
   })
 );
 
@@ -144,6 +146,7 @@ app.use('/api/migration', migrationRoutes);
 app.use('/api/integrations', integrationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/rbac', rbacRoutes);
+app.use('/api/employee-documents', employeeDocumentRoutes);
 app.use('/api', settingsRoutes);
 
 // Global Error Handler

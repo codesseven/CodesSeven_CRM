@@ -25,6 +25,7 @@ export type ModuleKey =
   | 'REPORTS'
   | 'COMMUNICATIONS'
   | 'EMPLOYEES'
+  | 'EMPLOYEE_DOCUMENTS'
   | 'ROLE_ACCESS_POLICY'
   | 'CATALOG'
   | 'AUDIT_LOGS'
@@ -241,6 +242,15 @@ export const RBAC_MODULES: RbacModuleDefinition[] = [
     applicableActions: [...ALL_PERMISSION_ACTIONS],
   },
   {
+    key: 'EMPLOYEE_DOCUMENTS',
+    group: 'MANAGEMENT',
+    groupLabel: 'Management',
+    label: 'Employee Documents & HR Center',
+    description: 'Smart auto templates, one-click HR letters/ID cards, approvals, and bulk ZIP exports (/employee-documents)',
+    routePath: '/employee-documents',
+    applicableActions: [...ALL_PERMISSION_ACTIONS],
+  },
+  {
     key: 'ROLE_ACCESS_POLICY',
     group: 'MANAGEMENT',
     groupLabel: 'Management',
@@ -409,6 +419,7 @@ export function getDefaultPermissionsForRole(role: Role): Record<ModuleKey, Perm
       REPORTS: flags({ view: true, export: true }),
       COMMUNICATIONS: flags({ view: true, export: true }),
       EMPLOYEES: flags({ view: true, create: true, edit: true, delete: true, manage: true }),
+      EMPLOYEE_DOCUMENTS: flags({ view: true, create: true, edit: true, delete: true, export: true, manage: true }),
       ROLE_ACCESS_POLICY: flags({}),
       CATALOG: flags({ view: true, create: true, edit: true, delete: true, manage: true }),
       AUDIT_LOGS: flags({ view: true, export: true }),
@@ -437,6 +448,7 @@ export function getDefaultPermissionsForRole(role: Role): Record<ModuleKey, Perm
       REPORTS: flags({ view: true, export: true }),
       COMMUNICATIONS: flags({ view: true }),
       EMPLOYEES: flags({ view: true }),
+      EMPLOYEE_DOCUMENTS: flags({}),
       ROLE_ACCESS_POLICY: flags({}),
       CATALOG: flags({ view: true }),
       AUDIT_LOGS: flags({}),
@@ -465,6 +477,7 @@ export function getDefaultPermissionsForRole(role: Role): Record<ModuleKey, Perm
       REPORTS: flags({ view: true }),
       COMMUNICATIONS: flags({}),
       EMPLOYEES: flags({}),
+      EMPLOYEE_DOCUMENTS: flags({}),
       ROLE_ACCESS_POLICY: flags({}),
       CATALOG: flags({ view: true }),
       AUDIT_LOGS: flags({}),
@@ -493,6 +506,7 @@ export function getDefaultPermissionsForRole(role: Role): Record<ModuleKey, Perm
       REPORTS: flags({ view: true, export: true }),
       COMMUNICATIONS: flags({}),
       EMPLOYEES: flags({}),
+      EMPLOYEE_DOCUMENTS: flags({ view: true, export: true }),
       ROLE_ACCESS_POLICY: flags({}),
       CATALOG: flags({ view: true }),
       AUDIT_LOGS: flags({}),

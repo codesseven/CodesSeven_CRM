@@ -27,6 +27,7 @@ import {
   Clock,
   CheckCircle2,
   Briefcase,
+  FileBadge2,
 } from 'lucide-react';
 import { Toast } from '../components/leads/LeadModals';
 import {
@@ -35,6 +36,7 @@ import {
   ResetEmployeePasswordModal,
   DeleteEmployeeConfirmModal,
 } from '../components/employees/EmployeeModals';
+import { MyIssuedDocumentsSection } from '../components/employee-documents/MyIssuedDocumentsSection';
 
 interface ProfileResponse {
   employee: User;
@@ -83,7 +85,8 @@ type ProfileTab =
   | 'PROJECTS'
   | 'FOLLOWUPS'
   | 'PERFORMANCE'
-  | 'HISTORY';
+  | 'HISTORY'
+  | 'DOCUMENTS';
 
 const fmtDate = (d?: string | null) =>
   d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Not set';
@@ -91,7 +94,8 @@ const fmtDate = (d?: string | null) =>
 export const EmployeeProfilePage: React.FC = () => {
   const { employeeId } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
-  const { isAdmin, isSuperAdmin } = useAuth();
+  const { isAdmin, isSuperAdmin, hasPermission } = useAuth();
+  const canViewHrGenerator = hasPermission('EMPLOYEE_DOCUMENTS', 'view');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [data, setData] = useState<ProfileResponse | null>(null);
@@ -222,6 +226,9 @@ export const EmployeeProfilePage: React.FC = () => {
     { key: 'FOLLOWUPS', label: 'Follow-up Activities', icon: <PhoneCall className="w-3.5 h-3.5" />, count: followUps.length },
     { key: 'PERFORMANCE', label: 'Performance', icon: <BarChart3 className="w-3.5 h-3.5" /> },
     { key: 'HISTORY', label: 'Activity History', icon: <History className="w-3.5 h-3.5" />, count: activityHistory.length },
+    ...(permissions.isSelf || canViewHrGenerator
+      ? [{ key: 'DOCUMENTS' as ProfileTab, label: 'Official HR Docs', icon: <FileBadge2 className="w-3.5 h-3.5" /> }]
+      : []),
   ];
 
   return (
@@ -738,6 +745,33 @@ export const EmployeeProfilePage: React.FC = () => {
                   </div>
                 ))
               )}
+            </div>
+          )}
+
+          {/* 7. OFFICIAL HR DOCUMENTS */}
+          {activeTab === 'DOCUMENTS' && (
+            <div className="space-y-4">
+              {canViewHrGenerator && (
+                <div className="p-4 rounded-xl bg-brand-50 border border-brand-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-brand-900">
+                      One-Click HR Document Generator Ready
+                    </h4>
+                    <p className="text-[11px] text-brand-700">
+                      Generate, preview, approve, or bulk-download ID cards, Offer letters, Salary slips & certificates for {emp.name}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/employee-documents?employeeId=${emp.id}`)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold rounded-xl bg-brand-600 text-white hover:bg-brand-700"
+                  >
+                    <FileBadge2 className="w-4 h-4" /> Open HR Document Generator
+                  </button>
+                </div>
+              )}
+
+              {permissions.isSelf && <MyIssuedDocumentsSection />}
             </div>
           )}
         </div>

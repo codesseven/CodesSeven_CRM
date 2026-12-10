@@ -138,8 +138,24 @@ export class UserController {
                     address: true,
                     emergencyContact: true,
                     notes: true,
+                    personalEmail: true,
+                    employmentType: true,
+                    workLocation: true,
+                    monthlySalary: true,
+                    ctcAnnual: true,
+                    internshipDuration: true,
+                    internshipEndDate: true,
+                    probationPeriod: true,
+                    lastWorkingDate: true,
+                    relievingDate: true,
+                    bloodGroup: true,
+                    authorizedSignatory: true,
+                    signatoryDesignation: true,
                   }
-                : {}),
+                : {
+                    employmentType: true,
+                    workLocation: true,
+                  }),
             },
           },
           _count: {
@@ -525,6 +541,19 @@ export class UserController {
         emergencyContact,
         notes,
         password,
+        personalEmail,
+        employmentType = 'FULL_TIME',
+        workLocation,
+        monthlySalary,
+        ctcAnnual,
+        internshipDuration,
+        internshipEndDate,
+        probationPeriod,
+        lastWorkingDate,
+        relievingDate,
+        bloodGroup,
+        authorizedSignatory,
+        signatoryDesignation,
       } = req.body;
 
       if (!name || !String(name).trim() || !email || !role) {
@@ -581,6 +610,25 @@ export class UserController {
               address: address?.trim() || null,
               emergencyContact: emergencyContact?.trim() || null,
               notes: notes?.trim() || null,
+              personalEmail: personalEmail?.trim() || null,
+              employmentType: String(employmentType || 'FULL_TIME').toUpperCase(),
+              workLocation: workLocation?.trim() || 'Pune, Maharashtra',
+              monthlySalary:
+                monthlySalary !== undefined && monthlySalary !== '' && monthlySalary !== null
+                  ? Number(monthlySalary)
+                  : null,
+              ctcAnnual:
+                ctcAnnual !== undefined && ctcAnnual !== '' && ctcAnnual !== null
+                  ? Number(ctcAnnual)
+                  : null,
+              internshipDuration: internshipDuration?.trim() || null,
+              internshipEndDate: internshipEndDate ? new Date(internshipEndDate) : null,
+              probationPeriod: probationPeriod?.trim() || '3 Months',
+              lastWorkingDate: lastWorkingDate ? new Date(lastWorkingDate) : null,
+              relievingDate: relievingDate ? new Date(relievingDate) : null,
+              bloodGroup: bloodGroup?.trim() || null,
+              authorizedSignatory: authorizedSignatory?.trim() || null,
+              signatoryDesignation: signatoryDesignation?.trim() || null,
             },
           },
         },
@@ -658,6 +706,19 @@ export class UserController {
         emergencyContact,
         notes,
         isActive,
+        personalEmail,
+        employmentType,
+        workLocation,
+        monthlySalary,
+        ctcAnnual,
+        internshipDuration,
+        internshipEndDate,
+        probationPeriod,
+        lastWorkingDate,
+        relievingDate,
+        bloodGroup,
+        authorizedSignatory,
+        signatoryDesignation,
       } = req.body;
 
       if (role !== undefined && role !== existing.role && existing.id === req.user.userId) {
@@ -727,6 +788,25 @@ export class UserController {
                 address: address?.trim() || null,
                 emergencyContact: emergencyContact?.trim() || null,
                 notes: notes?.trim() || null,
+                personalEmail: personalEmail?.trim() || null,
+                employmentType: employmentType ? String(employmentType).toUpperCase() : 'FULL_TIME',
+                workLocation: workLocation?.trim() || 'Pune, Maharashtra',
+                monthlySalary:
+                  monthlySalary !== undefined && monthlySalary !== '' && monthlySalary !== null
+                    ? Number(monthlySalary)
+                    : null,
+                ctcAnnual:
+                  ctcAnnual !== undefined && ctcAnnual !== '' && ctcAnnual !== null
+                    ? Number(ctcAnnual)
+                    : null,
+                internshipDuration: internshipDuration?.trim() || null,
+                internshipEndDate: internshipEndDate ? new Date(internshipEndDate) : null,
+                probationPeriod: probationPeriod?.trim() || '3 Months',
+                lastWorkingDate: lastWorkingDate ? new Date(lastWorkingDate) : null,
+                relievingDate: relievingDate ? new Date(relievingDate) : null,
+                bloodGroup: bloodGroup?.trim() || null,
+                authorizedSignatory: authorizedSignatory?.trim() || null,
+                signatoryDesignation: signatoryDesignation?.trim() || null,
               },
               update: {
                 designation:
@@ -755,6 +835,68 @@ export class UserController {
                     ? emergencyContact?.trim() || null
                     : existing.employeeProfile?.emergencyContact,
                 notes: notes !== undefined ? notes?.trim() || null : existing.employeeProfile?.notes,
+                personalEmail:
+                  personalEmail !== undefined
+                    ? personalEmail?.trim() || null
+                    : existing.employeeProfile?.personalEmail,
+                employmentType:
+                  employmentType !== undefined
+                    ? String(employmentType || 'FULL_TIME').toUpperCase()
+                    : existing.employeeProfile?.employmentType,
+                workLocation:
+                  workLocation !== undefined
+                    ? workLocation?.trim() || null
+                    : existing.employeeProfile?.workLocation,
+                monthlySalary:
+                  monthlySalary !== undefined
+                    ? monthlySalary !== '' && monthlySalary !== null
+                      ? Number(monthlySalary)
+                      : null
+                    : existing.employeeProfile?.monthlySalary,
+                ctcAnnual:
+                  ctcAnnual !== undefined
+                    ? ctcAnnual !== '' && ctcAnnual !== null
+                      ? Number(ctcAnnual)
+                      : null
+                    : existing.employeeProfile?.ctcAnnual,
+                internshipDuration:
+                  internshipDuration !== undefined
+                    ? internshipDuration?.trim() || null
+                    : existing.employeeProfile?.internshipDuration,
+                internshipEndDate:
+                  internshipEndDate !== undefined
+                    ? internshipEndDate
+                      ? new Date(internshipEndDate)
+                      : null
+                    : existing.employeeProfile?.internshipEndDate,
+                probationPeriod:
+                  probationPeriod !== undefined
+                    ? probationPeriod?.trim() || null
+                    : existing.employeeProfile?.probationPeriod,
+                lastWorkingDate:
+                  lastWorkingDate !== undefined
+                    ? lastWorkingDate
+                      ? new Date(lastWorkingDate)
+                      : null
+                    : existing.employeeProfile?.lastWorkingDate,
+                relievingDate:
+                  relievingDate !== undefined
+                    ? relievingDate
+                      ? new Date(relievingDate)
+                      : null
+                    : existing.employeeProfile?.relievingDate,
+                bloodGroup:
+                  bloodGroup !== undefined
+                    ? bloodGroup?.trim() || null
+                    : existing.employeeProfile?.bloodGroup,
+                authorizedSignatory:
+                  authorizedSignatory !== undefined
+                    ? authorizedSignatory?.trim() || null
+                    : existing.employeeProfile?.authorizedSignatory,
+                signatoryDesignation:
+                  signatoryDesignation !== undefined
+                    ? signatoryDesignation?.trim() || null
+                    : existing.employeeProfile?.signatoryDesignation,
               },
             },
           },
