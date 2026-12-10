@@ -57,14 +57,14 @@ COPY --from=builder /app/brand-assets ./brand-assets
 COPY --from=builder /app/brand-assets ./dist/brand-assets
 
 # Create upload and storage directories
-RUN mkdir -p uploads storage/documents storage/invoices storage/proposals storage/quotations backups
+RUN mkdir -p uploads private_storage storage/documents storage/invoices storage/proposals storage/quotations backups
 
 # Expose API port
 EXPOSE 5050
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -f http://localhost:5050/health || exit 1
+  CMD curl -f http://localhost:${PORT:-5050}/api/health || exit 1
 
 # Start backend server
 CMD ["node", "dist/server.js"]

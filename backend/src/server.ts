@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
+import fs from 'fs';
 import dotenv from 'dotenv';
 import { AutoDatabaseManager } from './services/autoDatabaseManager';
 
@@ -32,10 +33,11 @@ import employeeDocumentRoutes from './routes/employeeDocumentRoutes';
 import { SettingsController } from './controllers/settingsController';
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 // Security Middlewares
-app.use(helmet({ crossOriginResourcePolicy: false }));
+app.use(helmet({ crossOriginResourcePolicy: false, contentSecurityPolicy: false }));
 
 const allowedOrigins = [
   'http://localhost:5173',
@@ -148,6 +150,24 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/rbac', rbacRoutes);
 app.use('/api/employee-documents', employeeDocumentRoutes);
 app.use('/api', settingsRoutes);
+
+// Serve built Frontend SPA in single-service deployments (e.g. Render)
+const frontendDistPath = path.resolve(__dirname, '../../frontend/dist');
+if (fs.existsSync(frontendDistPath)) {
+  app.use(express.static(frontendDistPath));
+  app.get('*', (req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.path === '/api' ||
+      req.path.startsWith('/api/') ||
+      req.path.startsWith('/storage/') ||
+      req.path.startsWith('/uploads/') ||
+      req.path.startsWith('/brand-assets/')
+    ) {
+      return next();
+    }
+    res.sendFile(path.join(frontendDistPath, 'index.html'));
+  });
+}
 
 // Global Error Handler
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {

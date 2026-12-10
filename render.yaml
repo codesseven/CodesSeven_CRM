@@ -1,0 +1,48 @@
+databases:
+  - name: codesseven-crm-db
+    databaseName: codesseven_crm
+    user: codesseven_admin
+    plan: free
+
+services:
+  - type: web
+    name: codesseven-crm
+    runtime: node
+    plan: free
+    buildCommand: cd frontend && npm ci --include=dev && npm run build && cd ../backend && npm ci --include=dev && npx prisma generate && npm run build
+    startCommand: cd backend && npx prisma db push --skip-generate && npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: codesseven-crm-db
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 7d
+      - key: APP_URL
+        value: https://crm.codesseven.com
+      - key: API_BASE_URL
+        value: https://crm.codesseven.com/api
+      - key: BRAND_NAME
+        value: CodesSeven Technologies
+      - key: BRAND_TAGLINE
+        value: We Engineer Scalable Software, Cloud & AI Systems.
+      - key: BRAND_WEBSITE
+        value: https://codesseven.com
+      - key: BRAND_CRM_URL
+        value: https://crm.codesseven.com
+      - key: BRAND_ASSETS_DIR
+        value: ./brand-assets
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: WHATSAPP_API_ENABLED
+        value: "false"
